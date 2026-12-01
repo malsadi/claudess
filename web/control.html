@@ -82,7 +82,7 @@ Stage.run(({ now, t, dt }) => {
   add({ id: 'now', title: 'NOW', maxL: 1, h: l => T + u * 28 + (l ? R : 0),
     draw(x, y, w, l) {
       const live = item && item.kind !== 'you'
-      if (S.fail) put(Stage.failText(), x + w, y + T / 2, 'r', 11.5, 600, RED, 0.95, w * 0.75)
+      if (Stage.failText()) put(Stage.failText(), x + w, y + T / 2, 'r', 11.5, 600, RED, 0.95, w * 0.75)
       else put(live ? dur(durOf(item)) : turn && !turn.end ? 'turn open' : 'idle', x + w, y + T / 2, 'r', 11.5, 600, live ? color : DIM, 0.95, w * 0.5)
       const wb = S.queue.length > 2 ? put(`+${S.queue.length} waiting`, x + w, y + T + u * 12, 'r', 11.5, 600, '#ffd27a', 0.95, w * 0.3) : null
       const o = { size: full ? 19 : 16, weight: 600, maxWidth: w }

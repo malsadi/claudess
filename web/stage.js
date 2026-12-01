@@ -277,7 +277,8 @@ const Stage = (() => {
   /** The failure line and the waiting badge by the caption. cap is the caption's measured box; both are drawn
    *  just above it (the badge beside it when there is room), on the shared plate. */
   const RED = '#ff7a7a'
-  const failText = () => S.fail ? `✕ ${S.fail.label} failed · ${clock(Date.now() - S.fail.t)} ago` : ''
+  // a failure older than 10 minutes is no longer news: the line is hidden (an open turn inside that window still shows it)
+  const failText = () => S.fail && Date.now() - S.fail.t < 600000 ? `✕ ${S.fail.label} failed · ${clock(Date.now() - S.fail.t)} ago` : ''
   function notes(cap) {
     const o = { size: G.mode === 'tiny' ? 10.5 : 11.5, weight: 500, maxWidth: G.W - 2 * G.m }
     const n = S.queue.length, h = px(o.size * 1.25) + px(8)
@@ -290,7 +291,7 @@ const Stage = (() => {
       draw(b, '#ffd27a', 0.95, { ...o, plate: true })
       if (!beside) y -= h
     }
-    if (S.fail) draw(box(failText(), cap.x, y, o), RED, 0.95, { ...o, plate: true })
+    if (failText()) draw(box(failText(), cap.x, y, o), RED, 0.95, { ...o, plate: true })
     ctx.restore()
   }
 
