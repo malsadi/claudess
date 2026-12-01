@@ -68,8 +68,7 @@ async function main() {
     root = tmp;
     stopSample = require('../samples/sample').play(tmp, { loop: o.loop, onEnd: () => console.log('The sample session has ended. Ctrl+C to stop, or run again with --loop.') });
   } else if (o.here) {
-    root = projectDir(process.cwd());
-    fs.mkdirSync(root, { recursive: true });
+    root = projectDir(process.cwd());      // not created here: Claude Code makes it on its first session
   } else if (!fs.existsSync(root)) {
     console.error(`claudess-web: no Claude Code sessions found (${root} does not exist).\nRun Claude Code once, or try: claudess-web --sample`);
     process.exit(1);
@@ -77,7 +76,10 @@ async function main() {
 
   let feed;
   try { feed = await start({ root, port: o.port == null ? 0 : o.port }); }
-  catch (err) { console.error(`claudess-web: could not start (${err.code === 'EADDRINUSE' ? `port ${o.port} is in use` : err.message})`); process.exit(1); }
+  catch (err) {
+    if (stopSample) stopSample();
+    if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
+    console.error(`claudess-web: could not start (${err.code === 'EADDRINUSE' ? `port ${o.port} is in use` : err.message})`); process.exit(1); }
 
   const url = feed.url + (o.design ? o.design + '.html' : '');
   console.log(`claudess-web ${pkg.version}`);

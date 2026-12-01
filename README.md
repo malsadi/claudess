@@ -127,6 +127,8 @@ needs no hooks or plugins. Details, and how to write a design of your own:
 ### Privacy
 
 - The feed binds to `127.0.0.1`, so it cannot be reached from another computer.
+- Web pages open in your browser cannot use it either: the feed answers only requests addressed
+  to `127.0.0.1` or `localhost`, and refuses writes sent from any other site.
 - It serves only the pages in `web/`, and accepts settings only from a fixed list of values.
 - It makes no outgoing connections. The pages reference no outside address; a test checks this.
 - What is shown comes from your session log: file names, commands and the first words of

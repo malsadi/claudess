@@ -22,6 +22,16 @@ done
 
 say() { printf '%s\n' "$*"; }
 have() { command -v "$1" >/dev/null 2>&1; }
+# link SRC DEST: never replaces a file or a link that is not from this folder
+link() {
+  if [ -e "$2" ] || [ -L "$2" ]; then
+    case "$(readlink "$2" 2>/dev/null || true)" in
+      "$HERE"/*) ;;
+      *) say "Stopped    $2 already exists and is not from this folder. Move it away, then run install.sh again."; exit 1 ;;
+    esac
+  fi
+  ln -sf "$1" "$2"
+}
 
 # ---- what is on this computer ----------------------------------------------------------------
 if ! have node; then
@@ -50,10 +60,10 @@ then WINDOW=1; fi
 # ---- link the commands -------------------------------------------------------------------------
 mkdir -p "$BIN"
 chmod +x "$HERE/bin/claudess" "$HERE/bin/claudess-web.js"
-ln -sf "$HERE/bin/claudess-web.js" "$BIN/claudess-web"
+link "$HERE/bin/claudess-web.js" "$BIN/claudess-web"
 say "Installed  claudess-web   the visuals in your browser (any system)"
 if [ "$WINDOW" = 1 ]; then
-  ln -sf "$HERE/bin/claudess" "$BIN/claudess"
+  link "$HERE/bin/claudess" "$BIN/claudess"
   say "Installed  claudess       Claude Code and the visual in one window (Linux desktop)"
   if [ "$DESKTOP" = 1 ]; then
     mkdir -p "$APPS" "$ICONS"
@@ -63,7 +73,7 @@ if [ "$WINDOW" = 1 ]; then
 Type=Application
 Name=Claudess
 Comment=Claude Code with a live visual of the session
-Exec=$BIN/claudess
+Exec="$BIN/claudess"
 Path=$HOME
 Icon=claudess
 Terminal=false

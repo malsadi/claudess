@@ -161,3 +161,35 @@ test('a working folder maps to its Claude Code log folder', () => {
   assert.equal(projectDir('/home/me/my app', '/logs'), path.join('/logs', '-home-me-my-app'));
   assert.equal(projectDir('C:\\Users\\me\\work', '/logs'), path.join('/logs', 'C--Users-me-work'));
 });
+
+/** Sends a request with chosen Host and Origin headers, as a web page in a browser would. */
+function raw(feed, method, url, headers, body) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port: feed.port, method, path: url, headers }, (res) => {
+      res.resume();
+      res.on('end', () => resolve(res.statusCode));
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+test('only requests addressed to this computer, from its own pages, are answered', async (t) => {
+  const dir = tmp();
+  const settingsFile = path.join(dir, 'settings.json');
+  const feed = await start({ root: dir, port: 0, settingsFile });
+  t.after(() => feed.close().then(() => fs.rmSync(dir, { recursive: true, force: true })));
+  const own = `127.0.0.1:${feed.port}`;
+  const hook = JSON.stringify({ kind: 'tool', name: 'X' });
+
+  assert.equal(await raw(feed, 'GET', '/events', { Host: 'evil.example' }), 403, 'a rebound name cannot read the feed');
+  assert.equal(await raw(feed, 'GET', '/', { Host: 'evil.example' }), 403, 'nor the pages');
+  assert.equal(await raw(feed, 'POST', '/hook', { Host: own, Origin: 'http://evil.example', 'Content-Type': 'text/plain' }, hook), 403, 'another site cannot post events');
+  assert.equal(await raw(feed, 'POST', '/settings', { Host: own, Origin: 'null' }, '{"theme":"black"}'), 403, 'nor change the settings');
+  assert.ok(!fs.existsSync(settingsFile), 'the settings were not written');
+
+  assert.equal(await raw(feed, 'GET', '/', { Host: `localhost:${feed.port}` }), 200, 'localhost is fine');
+  assert.equal(await raw(feed, 'POST', '/hook', { Host: own }, hook), 204, 'a tool with no Origin can post');
+  assert.equal(await raw(feed, 'POST', '/settings', { Host: own, Origin: `http://${own}` }, '{"theme":"black"}'), 204, 'its own pages can save settings');
+  assert.equal(JSON.parse(fs.readFileSync(settingsFile, 'utf8')).theme, 'black');
+});

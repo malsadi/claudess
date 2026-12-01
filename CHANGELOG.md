@@ -3,6 +3,23 @@
 Notable changes to claudess. The format follows [Keep a Changelog](https://keepachangelog.com),
 and versions follow [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Security
+
+- The feed answers only requests addressed to `127.0.0.1` or `localhost`, and refuses a POST
+  sent from another site. Before, a web page open in the browser could post events or change
+  the settings, and a DNS-rebinding page could read the feed.
+
+### Fixed
+
+- A session log cut short or removed while being read no longer leaks a file handle or stops
+  the feed.
+- `claudess-web --sample` removes its temporary folder when it cannot start.
+- `claudess-web --here` no longer creates a folder in Claude Code's data.
+- `install.sh` stops instead of replacing a `claudess` or `claudess-web` command that is not
+  its own, and the menu launcher works when the home folder's path has a space.
+
 ## [0.1.0] - 2026-12-01
 
 First packaged version.

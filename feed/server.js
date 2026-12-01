@@ -183,22 +183,27 @@ function start(opts = {}) {
       if (size < T.pos) { T.pos = 0; T.partial = ''; }
       let fd;
       try { fd = fs.openSync(file, 'r'); } catch { continue; }
-      while (T.pos < size) {
-        const buf = Buffer.alloc(Math.min(CHUNK, size - T.pos));
-        const n = fs.readSync(fd, buf, 0, buf.length, T.pos);
-        if (n <= 0) break;
-        T.pos += n;
-        const lines = (T.partial + T.decoder.write(buf.subarray(0, n))).split('\n');
-        T.partial = lines.pop();
-        for (const l of lines) if (l.length > 2) handleLine(l, T.agent);
-      }
-      fs.closeSync(fd);
+      try {
+        while (T.pos < size) {
+          const buf = Buffer.alloc(Math.min(CHUNK, size - T.pos));
+          const n = fs.readSync(fd, buf, 0, buf.length, T.pos);
+          if (n <= 0) break;
+          T.pos += n;
+          const lines = (T.partial + T.decoder.write(buf.subarray(0, n))).split('\n');
+          T.partial = lines.pop();
+          for (const l of lines) if (l.length > 2) handleLine(l, T.agent);
+        }
+      } catch { /* the log was cut short or removed mid-read: try again on the next tick */ }
+      finally { try { fs.closeSync(fd); } catch {} }
     }
   }
-  pickFiles(); readNew(); checkFinished();
+  // A tick never throws: an error in one pass must not stop the feed.
+  const safely = (fn) => () => { try { fn(); } catch {} };
+  const scan = safely(() => { pickFiles(); readNew(); checkFinished(); });
+  scan();
   const timers = [
-    setInterval(() => { pickFiles(); readNew(); checkFinished(); }, 2000),
-    setInterval(readNew, 250),
+    setInterval(scan, 2000),
+    setInterval(safely(readNew), 250),
     setInterval(() => { for (const c of clients) c.write(': ping\n\n'); }, 20000),
   ];
 
@@ -214,7 +219,20 @@ function start(opts = {}) {
 
   const readSettings = () => { try { return cleanSettings(JSON.parse(fs.readFileSync(SETTINGS, 'utf8'))); } catch { return {}; } };
 
+  // Only this computer's own address is answered. A request named for another host is a web page
+  // that rebound its name to 127.0.0.1; a POST from another origin is a web page writing to the
+  // feed. Tools that are not browsers (curl, Claude Code hooks) send no Origin and are let in.
+  function trusted(req) {
+    const port = server.address().port;
+    const own = [`127.0.0.1:${port}`, `localhost:${port}`];
+    if (!own.includes(String(req.headers.host || '').toLowerCase())) return false;
+    const origin = req.headers.origin;
+    if (req.method !== 'GET' && origin !== undefined && !own.some((h) => origin.toLowerCase() === `http://${h}`)) return false;
+    return true;
+  }
+
   const server = http.createServer((req, res) => {
+    if (!trusted(req)) { res.writeHead(403); return res.end('forbidden'); }
     const url = req.url.split('?')[0];
     if (req.method === 'GET' && url === '/events') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
