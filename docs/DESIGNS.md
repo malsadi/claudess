@@ -1,0 +1,120 @@
+# The thirteen designs
+
+Every design follows the same real session, shares the Settings panel, and keeps everything
+inside its panel at any size. Switch between them with the ‹ › buttons at the top of any
+design, from the gallery, or with `Ctrl+Shift+D` in the one-window version.
+
+All pictures below show the built-in demo session.
+
+## 1. Nebula (`nebula.html`)
+
+An instrument. The outer ring is a clock of the turn with an arc per action; the cloud's size
+is the context in use; files are bodies that grow rings with edits; failures are red cracks;
+each finished turn becomes a seal.
+**Sub-agents:** small clouds that bud off, grow with each step, and return when done.
+
+![Nebula](screenshots/nebula.png)
+
+## 2. Constellation (`galaxy.html`)
+
+Each turn draws its own star chart, star by star; older turns sit around it as smaller charts.
+**Sub-agents:** a side chart each, one star per step.
+
+![Constellation](screenshots/galaxy.png)
+
+## 3. Flow River (`river.html`)
+
+Work as water. One stream per kind of work, its width the real time spent on it, ending in
+the files and commands it reached; failures are white water.
+**Sub-agents:** tributaries whose width is their step count.
+
+![Flow River](screenshots/river.png)
+
+## 4. Metro Map (`metro.html`)
+
+A line per kind of work, a station per action, a train that takes the action's real duration,
+and a departures board of real names and times.
+**Sub-agents:** a branch line each, one station per step.
+
+![Metro Map](screenshots/metro.png)
+
+## 5. Code City (`city.html`)
+
+Real folders as districts, files as buildings with a window per touch (blue read, orange
+edit); a beam on the file being worked on; a red beacon on a failure.
+**Sub-agents:** drones over the city, each with a light beam and a bar showing its mix of work.
+
+![Code City](screenshots/city.png)
+
+## 6. Neural Web (`brain.html`)
+
+Which kind of work follows which. Fibres thicken with real repeats and a pulse travels the
+real path of each new action.
+**Sub-agents:** small cells budding off the Agent neuron.
+
+![Neural Web](screenshots/brain.png)
+
+## 7. Waterfall (`timeline.html`)
+
+The exact start and length of every action in the turn, earlier turns as strips, and a
+context track.
+**Sub-agents:** a bar over their real time span, with a tick per step.
+
+![Waterfall](screenshots/timeline.png)
+
+## 8. Code Rain (`matrix.html`)
+
+Rain made of the real file names, commands and words; the active action is the brightest column.
+**Sub-agents:** a tinted lane each, raining their own step names.
+
+![Code Rain](screenshots/matrix.png)
+
+## 9. Growing Tree (`tree.html`)
+
+One tree per session, a branch per turn, a leaf per action sized by duration; failed actions
+wither; roots are the most used files.
+**Sub-agents:** saplings beside the tree, one twig per step.
+
+![Growing Tree](screenshots/tree.png)
+
+## 10. Radar (`radar.html`)
+
+The arm is the clock of the turn; each action is a contact with a tail as long as it took;
+failures are locked targets.
+**Sub-agents:** diamond contacts that move and grow, with a trail of recent steps.
+
+![Radar](screenshots/radar.png)
+
+## 11. Aquarium (`aquarium.html`)
+
+Files as fish that grow with use and school by folder; the active file swims to the centre;
+commands are shafts of light.
+**Sub-agents:** jellyfish whose bell and tentacles grow with steps.
+
+![Aquarium](screenshots/aquarium.png)
+
+## 12. Orchestra (`orchestra.html`)
+
+A string per kind of work, plucked by each action and ringing for its real duration; with
+sound on, a turn becomes a tune.
+**Sub-agents:** an extra string each, one note per step.
+
+![Orchestra](screenshots/orchestra.png)
+
+## 13. Mission Control (`control.html`)
+
+Every number, plainly, as a printed log.
+**Sub-agents:** a row each: name, step ticks, failures, running time, current step.
+
+![Mission Control](screenshots/control.png)
+
+## Shared by all
+
+- **Colours:** blue reading, orange editing, green running, teal searching and fetching,
+  purple sub-agents and other tools, red failures.
+- **Caption:** what is happening now. When only sub-agents are still working it reads
+  "Waiting on N helpers".
+- **Labels in tight spaces:** a name is shortened before its step count is; when no label
+  fits at all, the bare count is shown on a small plate beside the shape.
+
+To write a design of your own, see [ARCHITECTURE.md](ARCHITECTURE.md).

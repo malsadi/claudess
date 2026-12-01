@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flow River</title>
+<style>html,body{margin:0;height:100%;background:#070912;overflow:hidden}canvas{display:block;width:100vw;height:100vh}</style>
+</head><body><canvas id="view"></canvas>
+<script src="stage.js"></script>
+<script>
+// Flow River. The work of one turn as water, flowing left to right.
+//   source        the request: where the water enters (named with the turn's number and time)
+//   Claude        the confluence; its glow grows with how full the context is
+//   streams       one per kind of work. WIDTH = the real time spent on that kind in this turn
+//                 (a running action counts up to now), with a small floor so a short kind stays visible
+//   branches      each stream splits into the real files and commands it reached
+//   surge         the action on screen sends a bright swell down its stream into its pool
+//   rapids        white water and a red ring at the pool where an action failed
+//   bubbling      a pool where an action is still running keeps sending rings
+//   tributary     a helper (sub-agent) is a stream of its own that joins the river at Claude. WIDTH = the
+//                 steps it has taken (log scale), colour = the kind of step it is on, a swell runs down
+//                 it on every new step, red rapids at its spring where a step failed
+//   thinking      water circles in Claude's confluence while nothing is chosen yet
+const { KINDS, S, G, px, font, mark, box, draw, overlaps, light, halo, ring, hash } = Stage
+const ctx = Stage.mount(document.getElementById('view'))
+Stage.chrome('river')
+Stage.connect()
+
+const RED = '#ff5a5a', TAU = Math.PI * 2
+const ORDER = ['read', 'find', 'web', 'edit', 'run', 'agent', 'other']
+const NAME = { read: 'read', find: 'search', web: 'web', edit: 'edit', run: 'run', agent: 'agent', other: 'other' }
+const ease = (a, b, k) => a + (b - a) * Math.min(1, k)
+const rnd = i => { const n = Math.sin(i * 127.1 + 311.7) * 43758.5453; return n - Math.floor(n) }
+const dur = (a, now) => Math.max(500, (a.end || now) - a.start)
+const secs = ms => ms < 9500 ? (ms / 1000).toFixed(1) + 's' : Stage.clock(ms)
+const smooth = {}                       // eased numbers that must not jump: widths and positions
+
+// A flowing S-curve between two points with its own width at each end, sampled into points.
+function curve(x0, y0, x1, y1, w0, w1, n = 26) {
+  const mx = (x0 + x1) / 2, pts = []
+  for (let i = 0; i <= n; i++) {
+    const f = i / n, v = 1 - f
+    const x = v * v * v * x0 + 3 * v * v * f * mx + 3 * v * f * f * mx + f * f * f * x1
+    const y = v * v * v * y0 + 3 * v * v * f * y0 + 3 * v * f * f * y1 + f * f * f * y1
+    const dx = 3 * v * v * (mx - x0) + 6 * v * f * (mx - mx) + 3 * f * f * (x1 - mx)
+    const dy = 3 * v * v * 0 + 6 * v * f * (y1 - y0) * 1 + 3 * f * f * 0
+    const l = Math.hypot(dx, dy) || 1
+    pts.push({ x, y, nx: -dy / l, ny: dx / l, w: w0 + (w1 - w0) * f })
+  }
+  return pts
+}
+const at = (pts, f) => {                 // a point part-way along a sampled path
+  const k = Math.max(0, Math.min(1, f)) * (pts.length - 1), i = Math.min(pts.length - 2, Math.floor(k)), u = k - i
+  const a = pts[i], b = pts[i + 1]
+  return { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u, nx: a.nx, ny: a.ny, w: a.w + (b.w - a.w) * u }
+}
+const edge = (pts, s) => pts.map(p => [p.x + p.nx * p.w * 0.5 * s, p.y + p.ny * p.w * 0.5 * s])
+
+// Water: a soft body, two fine banks, moving lanes and drifting specks.
+function water(pts, color, alpha, phase, seed) {
+  const wMax = Math.max(...pts.map(p => p.w))
+  const top = edge(pts, -1), bot = edge(pts, 1)
+  ctx.globalCompositeOperation = 'lighter'
+  ctx.beginPath(); top.forEach((q, i) => i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])); for (let i = bot.length - 1; i >= 0; i--) ctx.lineTo(bot[i][0], bot[i][1]); ctx.closePath()
+  ctx.globalAlpha = alpha * 0.13; ctx.fillStyle = color; ctx.fill()
+  ctx.lineWidth = px(1); ctx.strokeStyle = color; ctx.globalAlpha = alpha * 0.45
+  for (const side of [top, bot]) { ctx.beginPath(); side.forEach((q, i) => i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])); ctx.stroke() }
+  const lanes = Math.max(1, Math.min(9, Math.round(wMax / px(4))))
+  for (let l = 0; l < lanes; l++) {                          // fine lines whose dashes slide with the current
+    const s = lanes === 1 ? 0 : (l / (lanes - 1)) * 1.7 - 0.85
+    const k = 0.7 + 0.6 * rnd(seed + l)
+    ctx.setLineDash([px(6 + 14 * rnd(seed + l * 3)), px(10 + 22 * rnd(seed + l * 5))])
+    ctx.lineDashOffset = -phase * px(40) * k
+    ctx.globalAlpha = alpha * (0.22 + 0.3 * rnd(seed + l * 7)); ctx.lineWidth = px(1)
+    ctx.beginPath(); pts.forEach((p, i) => { const x = p.x + p.nx * p.w * 0.5 * s, y = p.y + p.ny * p.w * 0.5 * s; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y) }); ctx.stroke()
+  }
+  ctx.setLineDash([])
+  const specks = Math.min(14, 3 + Math.round(wMax / px(5)))
+  for (let i = 0; i < specks; i++) {                         // specks riding the lanes
+    const f = ((phase * (0.09 + 0.07 * rnd(seed + i * 11)) + rnd(seed + i)) % 1 + 1) % 1
+    const p = at(pts, f), s = (rnd(seed + i * 13) - 0.5) * 1.6 + Math.sin(phase * 2 + i) * 0.06
+    light(p.x + p.nx * p.w * 0.5 * s, p.y + p.ny * p.w * 0.5 * s, px(2.2), color, alpha * Math.sin(f * Math.PI) * 0.9)
+  }
+}
+
+let phase = 0
+
+Stage.run(({ now, t, dt }) => {
+  const { W, H, m, mode } = G
+  const item = S.active && S.active.item
+  const open = Stage.working()
+  const thinking = open && !item
+  const turn = S.turn || S.turns[S.turns.length - 1]
+  const labels = Stage.settings.labels, nums = Stage.settings.numbers === 'on'
+  const share = Stage.contextShare().share
+  const color = item ? (item.error ? RED : (KINDS[item.kind] || KINDS.other).color) : thinking ? '#b98cff' : '#7f8fb8'
+  phase += dt * (open ? (item ? 1.6 : 1.1) : 0.5)
+
+  // ---- layout: flow runs left to right; positions are shares of the panel -----------------
+  const capH = px(mode === 'tiny' ? 20 : 30)
+  const top = m + px(8) + (mode === 'tiny' ? 0 : px(34)), bottom = H - m - capH - px(6)
+  const B = Math.max(20, bottom - top), cy = top + B / 2
+  const left = m + px(6), Lw = W - 2 * m - px(12)
+  const labelRoom = Math.min(px(mode === 'full' ? 190 : 120), Lw * 0.36)
+  const sinkU = Math.max(0.5, 1 - labelRoom / Lw - 0.02)
+  const X = u => left + Lw * u
+  const srcU = 0.015, claudeU = sinkU * 0.3, forkU = sinkU * 0.72
+
+  // ---- read the turn: what each kind of work cost and where it went ---------------------------
+  let acts = turn ? turn.actions : []
+  if (turn && open && item && acts.includes(item)) acts = acts.slice(0, acts.indexOf(item) + 1)   // grows as each action is shown
+  else if (turn && open && !item && S.queue.length) acts = acts.slice(0, Math.max(0, acts.length - S.queue.length))
+  const kinds = new Map()
+  for (const a of acts) {
+    const k = ORDER.includes(a.kind) ? a.kind : 'other'
+    let K = kinds.get(k); if (!K) kinds.set(k, K = { k, ms: 0, n: 0, failed: 0, sinks: new Map() })
+    const key = a.file || a.label
+    let s = K.sinks.get(key); if (!s) K.sinks.set(key, s = { key, label: a.file ? Stage.clip(a.label, 60) : a.label, ms: 0, n: 0, failed: false, running: false, acts: [] })
+    const d = dur(a, now)
+    K.ms += d; K.n++; s.ms += d; s.n++; s.acts.push(a)
+    if (a.error) { K.failed++; s.failed = true }
+    if (!a.end) s.running = true
+  }
+  const ks = ORDER.filter(k => kinds.has(k)).map(k => kinds.get(k))
+  const totalMs = ks.reduce((s, K) => s + K.ms, 0) || 1
+
+  // stream widths: share of the time spent, with a floor
+  const Wc = Math.min(B * 0.4, Lw * 0.3, px(300))
+  ks.forEach(K => { K.share = 0.09 + 0.91 * (K.ms / totalMs) })
+  const sumShare = ks.reduce((s, K) => s + K.share, 0) || 1
+  let bandY = cy - Wc / 2
+  ks.forEach(K => {
+    const sm = smooth['w' + K.k] = ease(smooth['w' + K.k] == null ? 0 : smooth['w' + K.k], Wc * K.share / sumShare, dt * 3)
+    K.w = Math.max(px(3), sm)
+    K.sourceW = K.w
+  })
+  const wSum = ks.reduce((s, K) => s + K.w, 0) || 1
+  bandY = cy - wSum / 2
+  ks.forEach(K => { K.band = bandY + K.w / 2; bandY += K.w })
+
+  // pools: the files and commands each stream reached. As many as the height allows.
+  const cap = Math.max(ks.length, Math.floor(B / px(mode === 'tiny' ? 14 : 19)))
+  const per = Math.max(1, Math.floor(cap / Math.max(1, ks.length)))
+  for (const K of ks) {
+    let list = [...K.sinks.values()].sort((a, b) => b.ms - a.ms)
+    const keep = Math.min(list.length, per + Math.max(0, Math.floor((cap - per * ks.length) / ks.length)))
+    if (list.length > keep) {
+      const rest = list.slice(keep - 1), more = { key: '+more', label: `+${rest.length} more`, ms: 0, n: 0, failed: false, running: false, acts: [], more: true }
+      for (const r of rest) { more.ms += r.ms; more.n += r.n; more.failed ||= r.failed; more.running ||= r.running; more.acts.push(...r.acts) }
+      list = list.slice(0, keep - 1).concat(more)
+    }
+    K.list = list
+  }
+  const total = ks.reduce((s, K) => s + K.list.length, 0)
+  const slot = Math.min(Math.max(px(36), Math.min(px(90), B * 0.1)), B / Math.max(1, total + (ks.length - 1) * 0.6))
+  const gap = Math.min(slot * 1.8, Math.max(0, (B - total * slot) / Math.max(1, ks.length - 1)))
+  let gy = cy - (total * slot + (ks.length - 1) * gap) / 2
+  for (const K of ks) {
+    const y0 = gy
+    K.list.forEach((s, i) => {
+      const want = gy + slot * (i + 0.5), id = 'y' + K.k + s.key
+      s.y = smooth[id] = ease(smooth[id] == null ? want : smooth[id], want, dt * 4)
+    })
+    K.y = ks.length ? smooth['k' + K.k] = ease(smooth['k' + K.k] == null ? y0 + (K.list.length * slot) / 2 : smooth['k' + K.k], y0 + (K.list.length * slot) / 2, dt * 4) : cy
+    gy += K.list.length * slot + gap
+  }
+
+  // ---- build the water ----------------------------------------------------------------------
+  const xC = X(claudeU), xF = X(forkU), xS = X(sinkU)
+  const src = curve(X(srcU), cy, xC, cy, wSum, wSum)
+  for (const K of ks) {
+    K.path = curve(xC, K.band, xF, K.y, K.w, K.w)
+    // branches share the stream's width by time, stacked across it
+    let off = K.y - K.w / 2
+    const tm = K.list.reduce((s, q) => s + q.ms, 0) || 1
+    for (const s of K.list) {
+      const w = Math.max(px(2), K.w * (s.ms / tm)), from = off + w / 2; off += w
+      s.w = w; s.path = curve(xF, K.y - K.w / 2 + (from - (K.y - K.w / 2)) * 1, xS, s.y, w, Math.min(w, px(8)))
+      s.x = xS; s.r = Math.max(px(3), Math.min(slot * 0.17, px(3) + px(3.5) * Math.sqrt(s.n)))
+    }
+  }
+
+  const rc = Math.min(Math.min(B, Lw) * (0.04 + 0.07 * Math.sqrt(share)) + wSum * 0.2, (xC - left) / 2.8), rc0 = rc * 0.5
+  // ---- helpers: tributaries from the left edge, alternating above and below the river ---------------
+  // width = steps taken (log scale); colour = the kind of step now running; a swell runs down on each new step
+  const helpers = [...S.agents.values()], busy = helpers.filter(g => !g.end)
+  const rowH = Math.min(px(mode === 'full' ? 46 : 38), Math.max(px(12), (B - Wc) / 2 / Math.max(1, Math.ceil(helpers.length / 2))))
+  const trib = []
+  helpers.forEach((g, i) => {
+    const side = i % 2 ? 1 : -1, row = Math.floor(i / 2)
+    const y0 = side < 0 ? top + rowH * (row + 0.5) : bottom - rowH * (row + 0.5)
+    const out = g.end ? Math.max(0, 1 - (now - g.end) / 800) : Math.min(1, (now - g.start) / 800)
+    const wantW = Math.min(rowH * 0.55, px(3) + px(mode === 'tiny' ? 8 : 15) * Math.min(1, Math.log2(1 + g.steps) / Math.log2(61)))
+    const w = smooth['h' + g.id] = ease(smooth['h' + g.id] == null ? px(2) : smooth['h' + g.id], wantW, dt * 3)
+    const col = g.cur ? KINDS[g.cur.kind].color : KINDS.agent.color
+    const path = curve(left, y0, xC - rc0, cy + side * wSum * 0.3, w * (0.5 + 0.5 * out), Math.max(px(2), w * 0.8 * out))
+    const pulse = Math.max(0, 1 - (now - g.pulse) / 900), bad = Math.max(0, 1 - (now - g.failPulse) / 1400)
+    ctx.globalCompositeOperation = 'lighter'
+    water(path, col, (g.end ? 0.6 : 0.85) * out, phase, 700 + i * 31)
+    const sp = path[0]
+    halo(sp.x, sp.y, w * 2.5 + px(4), col, 0.3 * out); light(sp.x, sp.y, Math.max(px(3), w * 0.7), col, 0.9 * out)       // the spring
+    if (!g.end && g.cur) for (let j = 0; j < 2; j++) { const u = (t * 0.7 + j / 2) % 1; ring(sp.x, sp.y, w * (0.8 + u * 2.4) + px(2), col, (1 - u) * 0.5, px(1.1)) }   // a step is running
+    if (pulse > 0) {                                  // a new step: a bright swell runs down to the river
+      const f = 1 - pulse
+      for (let j = 0; j < 5; j++) { const q = at(path, f - j * 0.04); light(q.x, q.y, Math.max(px(4), q.w) * (0.9 - j * 0.12), col, 0.9 - j * 0.15) }
+    }
+    if (g.fails) {                                    // red rapids at the spring where a step failed; a dimmer ring stays
+      const hot = bad > 0 ? 0.5 + 0.5 * bad : 0.35
+      ring(sp.x, sp.y, w * 1.6 + px(4), RED, hot * out, px(1.6))
+      if (bad > 0) for (let j = 0; j < 12; j++) { const q = at(path, 0.04 + 0.4 * rnd(j + i)), jit = Math.sin(t * (7 + j) + j * 3) * Math.max(px(3), q.w * 0.7); light(q.x + q.nx * jit, q.y + q.ny * jit, px(1.8), '#ffffff', 0.9 * bad * Math.sin(((t * 1.4 + rnd(j)) % 1) * Math.PI)) }
+    }
+    mark('tributary ' + g.label, sp.x - w * 2.5 - px(4), sp.y - w * 2.5 - px(4), path[path.length - 1].x + px(4), path[path.length - 1].y + px(4))
+    trib.push({ g, path, sp, w, side, out, col })
+  })
+
+  ctx.globalCompositeOperation = 'lighter'
+  // Claude: the confluence; its glow is the context in use
+  halo(xC, cy, rc * 2.6, '#6b7fe0', 0.1 + 0.05 * Math.sin(t * 0.9) + (item ? 0.08 : 0))
+
+  // the source and the streams
+  water(src, '#dfe6ff', open ? 0.9 : 0.5, phase, 1)
+  ks.forEach((K, i) => water(K.path, KINDS[K.k].color, item && item.kind === K.k ? 1.25 : open ? 0.85 : 0.55, phase, 50 + i * 40))
+  for (const K of ks) K.list.forEach((s, i) => water(s.path, KINDS[K.k].color, 0.8, phase, 300 + i * 17 + K.w))
+  ctx.globalCompositeOperation = 'lighter'
+
+  // thinking: water circles in the confluence
+  if (thinking || !turn) for (let j = 0; j < 9; j++) {
+    const a = t * (0.9 + j * 0.13) + j * 2.1, r = rc * (0.3 + 0.7 * rnd(j))
+    light(xC + Math.cos(a) * r * 1.1, cy + Math.sin(a) * r * 0.7, px(4), color, 0.35 + 0.4 * Math.sin(t * 3 + j) ** 2)
+  }
+  for (const r of [0, 0.5]) if (open) ring(xC, cy, rc * (0.4 + ((t * 0.5 + r) % 1) * 1.3), color, (1 - ((t * 0.5 + r) % 1)) * 0.4, px(1.2))
+  light(xC, cy, rc * 1.1, '#ffffff', 0.35 + (item || thinking ? 0.25 * Math.sin(t * 4) ** 2 : 0))
+  mark('claude', xC - rc * 2.6, cy - rc * 2.6, xC + rc * 2.6, cy + rc * 2.6)
+
+  // the source pool: where the request entered
+  const sx = X(srcU)
+  halo(sx, cy, wSum * 1.6 + px(8), '#dfe6ff', 0.14)
+  light(sx, cy, Math.max(px(5), wSum * 0.7), '#dfe6ff', 0.55)
+
+  // ---- the surge: the action on screen sends a swell down its stream --------------------------------
+  let head = null
+  if (item && turn) {
+    const age = (now - S.active.since) / 1000
+    const run = (age * 0.55) % 1
+    if (item.pseudo === 'request') head = { path: src, f: run, col: '#dfe6ff' }
+    else if (item.pseudo === 'answer') head = { path: src, f: 1 - run, col: '#dfe6ff' }
+    else {
+      const K = kinds.get(ORDER.includes(item.kind) ? item.kind : 'other')
+      if (K) {
+        const s = K.list.find(q => q.acts.includes(item))
+        const lastF = 0.5 * Math.min(1, run * 2), pts = K.path
+        head = { path: pts, f: Math.min(1, run * 2), s, K, col: KINDS[K.k].color }
+        if (s && run > 0.5) head = { path: s.path, f: (run - 0.5) * 2, s, K, col: KINDS[K.k].color, branch: true }
+      }
+    }
+  }
+  if (head) {
+    const p = at(head.path, head.f), w = Math.max(px(6), p.w)
+    for (let j = 0; j < 7; j++) {
+      const q = at(head.path, head.f - j * 0.035)
+      light(q.x, q.y, w * (0.9 - j * 0.1), head.col, (0.8 - j * 0.1))
+    }
+    light(p.x, p.y, w * 0.5, '#ffffff', 1)
+    halo(p.x, p.y, w * 2.2, head.col, 0.35)
+    mark('surge', p.x - w * 2.2, p.y - w * 2.2, p.x + w * 2.2, p.y + w * 2.2)
+  }
+
+  // ---- pools, bubbling and rapids --------------------------------------------------------------------
+  const taken = []
+  for (const K of ks) for (const s of K.list) {
+    const col = KINDS[K.k].color, on = item && s.acts.includes(item)
+    halo(s.x, s.y, s.r * 3, col, 0.18 + (on ? 0.25 : 0))
+    light(s.x, s.y, s.r * 1.6, col, 0.9)
+    light(s.x, s.y, s.r * 0.7, '#ffffff', on ? 1 : 0.6)
+    if (s.running) for (let j = 0; j < 3; j++) { const u = (t * 0.7 + j / 3) % 1; ring(s.x, s.y, s.r * (1 + u * 3.2), col, (1 - u) * 0.6, px(1.2)) }
+    if (on && head && !head.branch === false) ring(s.x, s.y, s.r * (1.2 + ((t * 1.4) % 1) * 2), '#ffffff', 0.5 * (1 - ((t * 1.4) % 1)), px(1))
+    if (s.failed) {                                           // rapids: white water where it failed
+      const hot = 0.6 + 0.4 * Math.sin(t * 9 + s.y)
+      ring(s.x, s.y, s.r * 2.2, RED, hot, px(1.6))
+      halo(s.x, s.y, s.r * 4, RED, 0.25 * hot)
+      for (let j = 0; j < 18; j++) {
+        const f = 0.62 + 0.38 * rnd(j + s.y * 0.01)
+        const p = at(s.path, f)
+        const jit = Math.sin(t * (7 + j) + j * 3.1) * Math.max(px(3), p.w * 0.7)
+        const fl = ((t * 1.4 + rnd(j * 5)) % 1)
+        light(p.x + p.nx * jit, p.y + p.ny * jit - Math.abs(Math.sin(t * 5 + j)) * px(3), px(1.6 + 1.4 * rnd(j + 9)), '#ffffff', 0.9 * Math.sin(fl * Math.PI))
+      }
+    }
+    mark('pool', s.x - s.r * 3, s.y - s.r * 3, s.x + s.r * 3, s.y + s.r * 3)
+  }
+
+  // ---- words: every one clamped, none overlapping --------------------------------------------------------
+  ctx.globalCompositeOperation = 'source-over'
+  const place = (text, x, y, o, col, alpha, alts) => {
+    for (const [dx, dy] of alts || [[0, 0]]) {
+      const b = box(text, x + dx, y + dy, o)
+      if (taken.some(k => overlaps(k, b)) || Math.abs(b.x - (x + dx)) > px(30) || Math.abs(b.y - (y + dy)) > 1) continue
+      taken.push(b); draw(b, col, alpha, o); return true
+    }
+    return false
+  }
+  // helpers: name and step count above the spring, in full mode what it is doing now beneath
+  if (mode !== 'tiny' && labels !== 'off') for (const h of trib) {
+    if (h.out < 0.5) continue
+    const brief = mode !== 'full' || labels === 'short' || rowH < px(30)
+    const o = { size: 11.5, maxWidth: Math.min(px(brief ? 190 : 290), W * 0.6) }
+    const text = Stage.agentTag(h.g, { ...o, weight: 600 }), meas = box(text, 0, 0, { ...o, weight: 600 })
+    const x = left + px(16) + meas.w / 2, y = h.sp.y - h.w / 2 - px(9)
+    if (place(text, x, y, { ...o, weight: 600 }, KINDS.agent.color, 0.95, [[0, 0], [0, h.w + px(18)]]) && !brief)
+      place(Stage.agentNow(h.g), left + px(16) + box(Stage.agentNow(h.g), 0, 0, o).w / 2, y + px(17), o, h.g.cur ? KINDS[h.g.cur.kind].color : '#a9b4d6', 0.95, [[0, 0]])
+  }
+  if (labels !== 'off') {
+    // pool names: the real files and commands
+    const act = item
+    const poolRank = []
+    for (const K of ks) for (const s of K.list) poolRank.push({ K, s, on: act && s.acts.includes(act) })
+    poolRank.sort((a, b) => (b.on ? 1 : 0) - (a.on ? 1 : 0))
+    let shown = 0
+    for (const { K, s, on } of poolRank) {
+      if (labels === 'short' && !on && shown >= 4) continue
+      if (mode === 'tiny' && !on && shown >= 2) continue
+      const text = nums && s.n > 1 ? `${s.label} ×${s.n}` : s.label
+      const o = { size: on ? 13 : 11.5, weight: on ? 600 : 400, maxWidth: W - m - (s.x + s.r * 2.2 + px(6)) }
+      const b = box(text, s.x + s.r * 2.2 + px(6) + 1000, s.y, o)       // left aligned: shift so the box starts at the pool
+      const bx = s.x + s.r * 2.2 + px(6) + b.w / 2
+      const lb = box(text, bx, s.y, o)
+      if (!lb.text || Math.abs(lb.x0 - (s.x + s.r * 2.2 + px(6))) > 2 || taken.some(k => overlaps(k, lb))) continue
+      taken.push(lb); draw(lb, s.failed ? '#ffb0b0' : on ? '#ffffff' : KINDS[K.k].color, on ? 1 : 0.8, o); shown++
+    }
+    // stream names with the real time they took
+    if (mode !== 'tiny') for (const K of ks) {
+      const p = at(K.path, 0.8), text = nums ? `${NAME[K.k]} · ${K.n}${K.ms > 1500 ? ' · ' + secs(K.ms) : ''}` : NAME[K.k]
+      place(text, p.x, p.y - p.w / 2 - px(10), { size: 11.5, weight: 600, maxWidth: (xF - xC) * 0.9 }, KINDS[K.k].color, 0.9, [[0, 0], [0, p.w + px(20)]])
+    }
+  }
+  if (turn && mode !== 'tiny') {
+    const s = Stage.summary(turn)
+    const o = { size: 11.5, weight: 600, maxWidth: Math.max(px(70), xC - left - px(4)) }
+    place(`Turn ${turn.n}${nums ? ' · ' + Stage.clock(s.ms) : ''}`, left + o.maxWidth / 2, cy - wSum / 2 - px(14), o, '#dfe6ff', 0.85, [[0, 0]])
+  }
+  if (mode !== 'tiny' && labels !== 'off') {
+    const o = { size: 11.5, maxWidth: Math.max(px(60), xF - xC) }
+    place('Claude', xC, cy + rc * 1.7 + px(12), o, '#b9c6ee', 0.85, [[0, 0], [0, -rc * 3.4 - px(24)]])
+    if (nums && S.ctx) place(`context ${Math.round(share * 100)}%`, xC, cy + rc * 1.7 + px(26), { size: 10.5, maxWidth: o.maxWidth }, '#8ea0d0', 0.7, [[0, 0]])
+  }
+  if (!turn) { const o = { size: 13 }; draw(box('Waiting for a request', W / 2, cy + rc * 3 + px(20), o), '#8ea0d0', 0.8, o) }
+
+  // caption: what is happening now
+  const caption = item ? (item.kind === 'you' ? item.label : `${KINDS[item.kind].verb} ${item.label}`) : thinking ? 'Thinking' : busy.length ? `Waiting on ${busy.length} helper${busy.length === 1 ? '' : 's'}` : 'Idle'
+  const co = { size: mode === 'tiny' ? 12.5 : 16, weight: 600, maxWidth: W - 2 * m }
+  draw(box(caption, W / 2, H - m - capH * 0.5, co), !item && !thinking && busy.length ? KINDS.agent.color : color, 1, co)
+  if (mode === 'full' && nums && ks.length) {
+    const so = { size: 10.5 }
+    draw(box('width = time spent on that kind', W - m - px(80), m + px(8), so), '#8ea0d0', 0.6, so)
+  }
+  if (mode === 'full' && nums && busy.length) {
+    const so = { size: 10.5 }
+    draw(box(`${busy.length} helper${busy.length === 1 ? '' : 's'}, ${busy.reduce((n, g) => n + g.steps, 0)} steps  ·  width = steps taken`, W, m + px(22), so), '#8ea0d0', 0.6, so)
+  }
+})
+</script></body></html>

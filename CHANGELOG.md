@@ -1,0 +1,35 @@
+# Changelog
+
+Notable changes to claudess. The format follows [Keep a Changelog](https://keepachangelog.com),
+and versions follow [Semantic Versioning](https://semver.org).
+
+## [0.1.0] - 2026-12-01
+
+First packaged version.
+
+### Added
+
+- Thirteen live designs on one shared engine (`web/stage.js`): Nebula, Constellation, Flow
+  River, Metro Map, Code City, Neural Web, Waterfall, Code Rain, Growing Tree, Radar,
+  Aquarium, Orchestra and Mission Control.
+- `claudess-web`: the visuals in a browser, on Linux, macOS and Windows, with `--here`,
+  `--design`, `--port`, `--no-open` and `--sample`.
+- `claudess`: Claude Code and the visual in one window on Linux desktops, with three layouts.
+- Sub-agents show their own progress in every design: size by steps taken, colour by current
+  step, a pulse per step, failures in red, and a label with name, step count and current step.
+- The engine keeps each sub-agent's latest 400 steps, so steps taken before a page was opened
+  appear with their real kind, time and outcome.
+- A made-up sample session that plays through the real feed, for trying claudess without
+  Claude Code and for the tests.
+- Settings panel shared by all designs: layout, pace, labels, numbers line, sound, background.
+- `install.sh` and `uninstall.sh`: per-user install with no sudo and no downloads.
+- Tests for the feed and the pages (`node --test`), run on Linux, macOS and Windows.
+
+### Fixed
+
+- A sub-agent sent to the background no longer disappears the moment it is launched; it stays
+  until it really finishes.
+- Sub-agent labels keep their step count when the name is shortened, and never drop out
+  entirely in small panels.
+- Neural Web recounts when the session changes instead of on a timer.
+- Code City's drones keep their size when the city has only a few buildings.

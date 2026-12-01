@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Radar</title>
+<style>html,body{margin:0;height:100%;background:#070912;overflow:hidden}canvas{display:block;width:100vw;height:100vh}</style>
+</head><body><canvas id="view"></canvas>
+<script src="stage.js"></script>
+<script>
+// Radar. A sweep that is a clock hand for the current turn.
+//   the arm      its angle is the real time elapsed in this turn; one revolution is the same
+//                span Nebula's ring uses (1 min, 5, 15, 60 ...), shown at the rim
+//   a contact    one action: it appears at the angle of its start time, on the ring of its
+//                kind, and its tail is as long as the action really lasted (a running action's
+//                tail is still being drawn by the arm)
+//   rings        one per kind of work, named, with how many contacts it holds
+//   red brackets a failed action, locked: they stay
+//   the contact  the action on screen: ringed and named where the arm is writing it
+//   a helper     a sub-agent: a diamond on the "agent" ring, at the angle of its latest step. Its
+//                trail along the ring is how long it has been running; small dots on the trail are
+//                its recent steps in the colour of their kind; the diamond is bigger with more steps
+//                (log scale), takes the colour of the step it is on, and sends a ring on each new
+//                step. A failed step locks red brackets on the trail. It stays after the main turn ends.
+//   afterglow    the previous turns' contacts, fading with each turn that follows
+//   the hub      the context in use: its disc grows, the dashed ring is the limit
+//   thinking     a turn is open and nothing is running: the arm pulses lilac and pings
+const { KINDS, S, G, px, font, mark, box, draw, overlaps, light, halo, ring, hash } = Stage
+const ctx = Stage.mount(document.getElementById('view'))
+Stage.chrome('radar')
+Stage.connect()
+
+const RED = '#ff5a5a', LILAC = '#b98cff', RING = '#8ea0d0', TAU = Math.PI * 2
+const ORDER = ['read', 'find', 'web', 'edit', 'run', 'agent', 'other']      // from the hub outward
+const SPANS = [60, 300, 900, 3600, 14400, 86400]
+const spanFor = ms => SPANS.find(s => s * 1000 >= ms * 1.08) || 86400
+const spanText = s => s >= 3600 ? s / 3600 + ' h' : s / 60 + ' min'
+
+let spanS = 0, mouse = { x: -1, y: -1 }, energy = 0
+addEventListener('mousemove', e => { mouse = { x: e.clientX * G.DPR, y: e.clientY * G.DPR } })
+addEventListener('mouseleave', () => { mouse = { x: -1, y: -1 } })
+
+Stage.run(({ now, t, dt }) => {
+  const { W, H, m, mode } = G
+  const tiny = mode === 'tiny'
+  const item = S.active && S.active.item
+  const working = Stage.working(), thinking = working && !item
+  const color = item ? (item.error ? RED : KINDS[item.kind].color) : thinking ? LILAC : '#9fb4ff'
+  energy += ((item || thinking ? 1 : 0) - energy) * Math.min(1, dt * 3)
+  const beat = 0.5 + 0.5 * Math.sin(t * (energy > 0.5 ? 4.2 : 1.1))
+
+  // ---- layout: shares of the panel -----------------------------------------------------------
+  const capH = px(tiny ? 18 : 26)
+  const statsH = mode === 'full' && Stage.settings.numbers === 'on' ? px(20) : 0
+  const top = m + (tiny ? 0 : px(30))
+  const bottom = m + capH + statsH
+  const pad = px(tiny ? 2 : 15)                                      // room for the time labels round the rim
+  const R = Math.max(10, Math.min(W / 2 - m - pad, (H - top - bottom) / 2 - pad))
+  const cx = W / 2, cy = top + Math.max(0, H - top - bottom - 2 * R) / 2 + R
+  const cshare = Stage.contextShare()
+  const rHub = R * (0.04 + 0.17 * Math.sqrt(cshare.share)), rLimit = R * 0.21
+  const ringR = {}
+  ORDER.forEach((k, i) => { ringR[k] = R * (0.3 + 0.62 * (i / (ORDER.length - 1))) })
+  const laneW = R * 0.62 / (ORDER.length - 1) * 0.2
+
+  // ---- the clock: this turn, and how long one revolution is ---------------------------------------
+  const done = S.turns.filter(x => x.end)
+  const turn = S.turn || done[done.length - 1]
+  const elapsed = turn ? (turn.end || now) - turn.start : 0
+  const spanNow = spanFor(elapsed)
+  spanS = spanS ? Math.exp(Math.log(spanS) + (Math.log(spanNow) - Math.log(spanS)) * Math.min(1, dt * 2.5)) : spanNow   // a change of span glides
+  const open = !!(turn && !turn.end)
+  const arm = -Math.PI / 2 + TAU * Math.min(1, elapsed / (spanS * 1000))
+  const angleOf = (ms, tn, span) => -Math.PI / 2 + TAU * Math.max(0, (ms - tn.start) / (span * 1000))
+  const polar = (a, r) => ({ x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r })
+
+  // ---- the scope: disc, range rings, bearing ticks ---------------------------------------------------------
+  ctx.globalCompositeOperation = 'source-over'
+  const disc = ctx.createRadialGradient(cx, cy, 0, cx, cy, R)
+  disc.addColorStop(0, 'rgba(120,140,200,0.10)'); disc.addColorStop(1, 'rgba(120,140,200,0.02)')
+  ctx.globalAlpha = 1; ctx.fillStyle = disc; ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.fill()
+  const breath = 0.85 + 0.15 * Math.sin(t * 1.1)
+  ring(cx, cy, R, RING, 0.5, px(1.2))
+  mark('scope', cx - R, cy - R, cx + R, cy + R)
+  const counts = {}
+  if (turn) for (const a of turn.actions) counts[a.kind] = (counts[a.kind] || 0) + 1
+  for (const k of ORDER) ring(cx, cy, ringR[k], RING, (counts[k] ? 0.26 : 0.13) * breath, px(0.8))
+  ctx.strokeStyle = RING; ctx.lineWidth = px(0.8)
+  ctx.globalAlpha = 0.12
+  ctx.beginPath(); ctx.moveTo(cx - R, cy); ctx.lineTo(cx + R, cy); ctx.moveTo(cx, cy - R); ctx.lineTo(cx, cy + R); ctx.stroke()
+  for (let k = 0; k < 120; k++) {                                       // bearing ticks: a quarter of the span every 30
+    const a = -Math.PI / 2 + (k / 120) * TAU, big = k % 10 === 0, mid = k % 5 === 0
+    const r1 = R * (big ? 0.95 : mid ? 0.97 : 0.985)
+    ctx.globalAlpha = big ? 0.55 : mid ? 0.32 : 0.18
+    ctx.beginPath(); ctx.moveTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1); ctx.lineTo(cx + Math.cos(a) * R, cy + Math.sin(a) * R); ctx.stroke()
+  }
+
+  // ---- contacts ------------------------------------------------------------------------------------------------------------
+  // which turns are drawn: this one in full, the three before it as afterglow
+  const shownTurns = turn ? S.turns.slice(Math.max(0, S.turns.indexOf(turn) - 3), S.turns.indexOf(turn) + 1) : []
+  const contacts = [], byId = new Map()
+  shownTurns.forEach(tn => {
+    const isNow = tn === turn
+    const span = isNow ? spanS : spanFor((tn.end || now) - tn.start)
+    const back = turn ? S.turns.indexOf(turn) - S.turns.indexOf(tn) : 0
+    const glow = isNow ? 1 : [1, 0.34, 0.2, 0.12][back]
+    const lanes = {}
+    for (const ac of tn.actions) {
+      const ls = lanes[ac.kind] = lanes[ac.kind] || [0, 0, 0]
+      const end = ac.end || now
+      let lane = ls.findIndex(f => f <= ac.start); if (lane < 0) lane = 2
+      ls[lane] = end
+      const r = ringR[ac.kind] + (lane - 1) * laneW
+      const a0 = angleOf(ac.start, tn, span), a1 = Math.max(angleOf(end, tn, span), a0 + 3 * G.DPR / Math.max(r, 1))
+      const c = { ac, tn, r, a0, a1: Math.min(a1, a0 + TAU * 0.999), isNow, glow, arm: isNow ? arm : null }
+      contacts.push(c); byId.set(ac.id, c)
+    }
+  })
+
+  // phosphor: the sweep leaves a wedge of light behind the arm
+  ctx.globalCompositeOperation = 'lighter'
+  if (turn) {
+    const wedge = 0.55
+    const g = ctx.createConicGradient(arm - wedge, cx, cy)
+    const k = wedge / TAU
+    g.addColorStop(0, color + '00'); g.addColorStop(Math.max(0.0001, k - 0.0001), color + (open ? '3a' : '1a')); g.addColorStop(Math.min(1, k), color + '00'); g.addColorStop(1, color + '00')
+    ctx.globalAlpha = (open ? 0.9 : 0.5 + 0.3 * beat) * (0.6 + 0.4 * energy + 0.2 * breath)
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.fill()
+  }
+
+  // tails first (the length of real time), then the dots
+  ctx.lineCap = 'round'
+  for (const c of contacts) {
+    const col = c.ac.error ? RED : KINDS[c.ac.kind].color
+    const behind = c.isNow && turn ? Math.max(0, (arm - c.a0) / TAU) : 0
+    const al = c.glow * (c.isNow ? 0.5 + 0.5 * Math.exp(-behind * 3.5) : 1)       // afterglow: brightest just after the arm passes
+    c.al = al
+    if (c.a1 - c.a0 > 0.004) {
+      ctx.strokeStyle = col
+      ctx.globalAlpha = al * 0.22; ctx.lineWidth = Math.max(px(4), R * 0.034)
+      ctx.beginPath(); ctx.arc(cx, cy, c.r, c.a0, c.a1); ctx.stroke()
+      ctx.globalAlpha = al * 0.9; ctx.lineWidth = Math.max(px(1.6), R * 0.012)
+      ctx.beginPath(); ctx.arc(cx, cy, c.r, c.a0, c.a1); ctx.stroke()
+    }
+  }
+  ctx.lineCap = 'butt'
+  const dotR = Math.max(px(2), R * 0.014)
+  for (const c of contacts) {
+    const col = c.ac.error ? RED : KINDS[c.ac.kind].color
+    const p = polar(c.a0, c.r); c.p = p
+    light(p.x, p.y, dotR * 3, col, c.al * 0.8)
+    light(p.x, p.y, dotR * 1.1, '#ffffff', c.al * 0.9)
+    c.head = polar(c.a1, c.r)
+    mark('contact', p.x - dotR * 3, p.y - dotR * 3, p.x + dotR * 3, p.y + dotR * 3)
+  }
+
+  // the turn's own marks on the hub ring: the request at the start, the answer at the end
+  const hubR = R * 0.3 - R * 0.07
+  for (const tn of shownTurns) {
+    const isNow = tn === turn, span = isNow ? spanS : spanFor((tn.end || now) - tn.start), g = isNow ? 1 : [1, 0.34, 0.2, 0.12][S.turns.indexOf(turn) - S.turns.indexOf(tn)]
+    const mk = (a, label, on) => {
+      const p = polar(a, hubR), s = dotR * (on ? 2.2 : 1.6)
+      ctx.globalAlpha = g * (on ? 0.9 + 0.1 * beat : 0.7); ctx.strokeStyle = '#dfe6ff'; ctx.lineWidth = px(1.2)
+      ctx.beginPath(); ctx.moveTo(p.x, p.y - s); ctx.lineTo(p.x + s, p.y); ctx.lineTo(p.x, p.y + s); ctx.lineTo(p.x - s, p.y); ctx.closePath(); ctx.stroke()
+      if (on) light(p.x, p.y, s * 3, '#dfe6ff', 0.7)
+      mark('mark ' + label, p.x - s, p.y - s, p.x + s, p.y + s)
+      return p
+    }
+    mk(-Math.PI / 2, 'request', item && item.pseudo === 'request' && isNow)
+    if (tn.end) mk(Math.min(-Math.PI / 2 + TAU * (isNow ? Math.min(1, (tn.end - tn.start) / (spanS * 1000)) : (tn.end - tn.start) / (span * 1000)), -Math.PI / 2 + TAU * 0.999), 'answer', item && item.pseudo === 'answer' && isNow)
+  }
+
+  // ---- failures: locked targets (red brackets), they stay ---------------------------------------------------------------------
+  ctx.lineWidth = px(1.4)
+  for (const c of contacts) {
+    if (!c.ac.error) continue
+    const p = c.p, s = Math.max(px(6), R * 0.04), q = s * 0.45
+    const pulse = c.isNow ? 0.75 + 0.25 * Math.sin(t * 5 + hash(c.ac.id) * 9) : 1
+    ctx.strokeStyle = RED; ctx.globalAlpha = Math.max(0.35, c.glow) * pulse
+    ctx.beginPath()
+    for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { ctx.moveTo(p.x + sx * s, p.y + sy * (s - q)); ctx.lineTo(p.x + sx * s, p.y + sy * s); ctx.lineTo(p.x + sx * (s - q), p.y + sy * s) }
+    ctx.stroke()
+    ctx.globalAlpha = Math.max(0.35, c.glow) * 0.16; ctx.setLineDash([px(2), px(4)])
+    ctx.beginPath(); ctx.moveTo(cx + Math.cos(c.a0) * rHub, cy + Math.sin(c.a0) * rHub); ctx.lineTo(p.x, p.y); ctx.stroke(); ctx.setLineDash([])
+    mark('lock', p.x - s, p.y - s, p.x + s, p.y + s)
+  }
+
+  // ---- helpers: a diamond on the agent ring that moves on with each step it takes -----------------------------
+  const helpers = [...S.agents.values()], busy = helpers.filter(g => !g.end)
+  const hel = [], tref = turn || { start: helpers.length ? Math.min(...helpers.map(g => g.start)) : now }, amax = -Math.PI / 2 + TAU * 0.999
+  const angAt = ms => Math.min(amax, angleOf(Math.max(ms, tref.start), tref, spanS))
+  helpers.forEach((g, hi) => {
+    const rx = g.rx = g.rx || { echoes: [], pulse: 0, fail: 0, ns: 0, a: null }
+    rx.ns += (Math.min(1, Math.log2(1 + g.steps) / 6) - rx.ns) * Math.min(1, dt * 3)
+    // its latest real steps, each where it happened, in its own kind's colour, and marked if that step failed
+    rx.echoes = g.trail.slice(-14).map(st => ({ t: st.t, color: KINDS[st.kind].color, fail: st.error }))
+    const want = angAt(g.pulse || g.start)
+    rx.a = rx.a == null || Stage.isCheck ? want : rx.a + (want - rx.a) * Math.min(1, dt * 5)
+    const out = g.end ? Math.max(0, 1 - (now - g.end) / 800) : Math.min(1, (now - g.start) / 800)
+    hel.push({ g, rx, out, a: rx.a, r: ringR.agent + [0.05, -0.05, 0.08, -0.08][hi % 4] * R,      // beside the ring of ordinary agent actions, not on it
+      size: dotR * (2.2 + 4.5 * rx.ns) })
+  })
+  hel.forEach((h, j) => {                            // helpers that would sit on each other are moved apart along the ring
+    for (let i = 0; i < j; i++) {
+      const p = polar(h.a, h.r), q = polar(hel[i].a, hel[i].r), sep = (h.size + hel[i].size) * 1.8
+      if (Math.hypot(p.x - q.x, p.y - q.y) < sep) h.a = hel[i].a + sep / h.r > amax ? hel[i].a - sep / h.r : hel[i].a + sep / h.r
+    }
+  })
+  for (const h of hel) {
+    const { g, rx, out, r, size } = h
+    const col = g.cur ? KINDS[g.cur.kind].color : KINDS.agent.color
+    const pulse = Math.max(0, 1 - (now - g.pulse) / 900), bad = Math.max(0, 1 - (now - g.failPulse) / 1400)
+    ctx.lineCap = 'round'                            // the trail: how long it has been running
+    ctx.strokeStyle = KINDS.agent.color
+    const t0 = angAt(g.start), t1 = Math.max(h.a, angAt(g.end || now))
+    ctx.globalAlpha = 0.7 * out; ctx.lineWidth = Math.max(px(1.4), R * 0.01); ctx.setLineDash([px(7), px(4)]); ctx.beginPath(); ctx.arc(cx, cy, r, t0, t1); ctx.stroke(); ctx.setLineDash([])
+    ctx.lineCap = 'butt'
+    for (const e of rx.echoes) {                     // its recent steps; a failed one is locked in red brackets
+      const ep = polar(angAt(e.t), r)
+      light(ep.x, ep.y, dotR * 1.8, e.fail ? RED : e.color, 0.7 * out); light(ep.x, ep.y, dotR * 0.7, '#ffffff', 0.7 * out)
+      if (e.fail) {
+        const s = Math.max(px(5), R * 0.032), q = s * 0.45
+        ctx.strokeStyle = RED; ctx.globalAlpha = out; ctx.lineWidth = px(1.4); ctx.beginPath()
+        for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { ctx.moveTo(ep.x + sx * s, ep.y + sy * (s - q)); ctx.lineTo(ep.x + sx * s, ep.y + sy * s); ctx.lineTo(ep.x + sx * (s - q), ep.y + sy * s) }
+        ctx.stroke()
+        mark('helper lock', ep.x - s, ep.y - s, ep.x + s, ep.y + s)
+      }
+    }
+    const p = polar(h.a, r); h.p = p
+    const live = g.cur ? 1 : 0.55 + 0.25 * beat      // between steps it dims
+    halo(p.x, p.y, size * (2.4 + pulse * 1.2), bad > 0 ? RED : col, (0.3 + 0.3 * pulse) * out * live)
+    const dm = size * (1 + 0.25 * pulse)
+    ctx.strokeStyle = bad > 0 ? RED : col; ctx.globalAlpha = out * live; ctx.lineWidth = px(1.8)
+    ctx.beginPath(); ctx.moveTo(p.x, p.y - dm); ctx.lineTo(p.x + dm, p.y); ctx.lineTo(p.x, p.y + dm); ctx.lineTo(p.x - dm, p.y); ctx.closePath(); ctx.stroke()
+    light(p.x, p.y, size * 0.8, '#ffffff', (0.4 + 0.5 * pulse) * out)
+    if (pulse > 0) ring(p.x, p.y, size * (1.2 + (1 - pulse) * 2.2), col, pulse * 0.8 * out, px(1.5))
+    if (bad > 0) ring(p.x, p.y, size * (1.4 + (1 - bad) * 1.2), RED, bad * out, px(2))
+    mark('helper ' + g.label, p.x - size * 1.4, p.y - size * 1.4, p.x + size * 1.4, p.y + size * 1.4)
+  }
+
+  // ---- hub: the context in use ----------------------------------------------------------------------------------------------------------
+  const near = cshare.share > 0.8
+  ring(cx, cy, rLimit, near ? '#ffb347' : RING, near ? 0.6 : 0.3, px(1), [px(3), px(4)])
+  halo(cx, cy, rHub * 2.4, color, 0.1 + 0.05 * beat)
+  halo(cx, cy, rHub, color, 0.35 + 0.15 * beat * energy)
+  light(cx, cy, Math.max(px(3), rHub * 0.4), '#ffffff', 0.7)
+
+  // ---- the arm ----------------------------------------------------------------------------------------------------------------------------
+  const ap = polar(arm, R)
+  const ag = ctx.createLinearGradient(cx, cy, ap.x, ap.y)
+  ag.addColorStop(0, color + '10'); ag.addColorStop(1, color + 'ee')
+  ctx.strokeStyle = ag; ctx.lineWidth = px(1.6); ctx.globalAlpha = open ? 1 : 0.4 + 0.3 * beat
+  ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(ap.x, ap.y); ctx.stroke()
+  light(ap.x, ap.y, R * 0.04, color, open ? 0.9 : 0.4); light(ap.x, ap.y, R * 0.014, '#ffffff', open ? 0.95 : 0.4)
+  if (thinking || (!open && !item)) {                                     // a ping from the hub: sonar while thinking, a slow breath when idle
+    const per = thinking ? 1.8 : 5
+    for (let j = 0; j < 2; j++) { const f = ((t / per) + j * 0.5) % 1; ring(cx, cy, rHub + f * (R * 0.95 - rHub), color, (1 - f) * (thinking ? 0.45 : 0.16), px(1.5)) }
+  }
+
+  // ---- the contact on screen: ringed, with a line to the arm, and its name ---------------------------------------------------------------------
+  let lock = null
+  if (item) {
+    let p = null
+    const c = !item.pseudo ? byId.get(item.id) : null
+    if (c) p = c.head
+    else if (item.pseudo === 'request') p = polar(-Math.PI / 2, hubR)
+    else if (item.pseudo === 'answer' && turn) p = polar(Math.min(arm, -Math.PI / 2 + TAU * 0.999), hubR)
+    if (p) {
+      lock = p
+      const age = (now - S.active.since) / 1000
+      for (let j = 0; j < 2; j++) { const f = ((age * 0.9) + j * 0.5) % 1; ring(p.x, p.y, dotR * (2 + f * 5), color, (1 - f) * 0.8, px(1.5)) }
+      ring(p.x, p.y, dotR * 2.4, color, 0.9, px(1.2))
+      ctx.strokeStyle = color; ctx.globalAlpha = 0.5; ctx.lineWidth = px(1)
+      ctx.beginPath(); ctx.moveTo(cx + Math.cos(arm) * R, cy + Math.sin(arm) * R); ctx.lineTo(p.x, p.y); ctx.stroke()
+      halo(p.x, p.y, dotR * 8, color, 0.35 + 0.15 * beat)
+      mark('lock now', p.x - dotR * 8, p.y - dotR * 8, p.x + dotR * 8, p.y + dotR * 8)
+    }
+  }
+  for (const r of S.ripples) {                                                     // an action has just finished
+    const age = (now - r.start) / 1100, c = !r.item.pseudo && byId.get(r.item.id)
+    if (c) ring(c.head.x, c.head.y, dotR * (2 + age * 6), r.item.error ? RED : KINDS[r.item.kind].color, (1 - age) * 0.7, px(1.5))
+  }
+
+  // ---- words -------------------------------------------------------------------------------------------------------------------------------------
+  ctx.globalCompositeOperation = 'source-over'
+  const taken = []
+  const caption = item ? (item.kind === 'you' ? item.label : `${KINDS[item.kind].verb} ${item.label}`) : thinking ? 'Thinking' : busy.length ? `Waiting on ${busy.length} helper${busy.length === 1 ? '' : 's'}` : 'Idle'
+  const co = { size: tiny ? 12.5 : 17, weight: 600, maxWidth: W - 2 * m }
+  const capBox = box(caption, cx, H - m - statsH - capH * 0.5, co)
+  draw(capBox, !item && !thinking && busy.length ? KINDS.agent.color : color, 1, co); taken.push(capBox)
+  if (statsH) {
+    const sum = turn ? Stage.summary(turn) : null
+    const parts = [
+      turn && `turn ${Stage.clock(elapsed)}`,
+      `1 turn of the ring = ${spanText(spanNow)}`,
+      sum && `${sum.count} contact${sum.count === 1 ? '' : 's'}`,
+      sum && sum.failed ? `${sum.failed} locked` : null,
+      busy.length ? `${busy.length} helper${busy.length === 1 ? '' : 's'}, ${busy.reduce((n, g) => n + g.steps, 0)} steps` : null,
+      S.ctx ? `context ${Math.round(cshare.share * 100)}%` : null,
+    ].filter(Boolean)
+    const so = { size: 12 }
+    ctx.font = font(12)
+    while (parts.length > 1 && ctx.measureText(parts.join('   ·   ')).width > W - 2 * m) parts.pop()
+    const sb = box(parts.join('   ·   '), cx, H - m - statsH * 0.5, so)
+    draw(sb, '#9aa8cc', 0.9, so); taken.push(sb)
+  }
+  if (!tiny && Stage.settings.labels !== 'off') {
+    // the time round the rim: a quarter, half and three quarters of one revolution
+    if (mode === 'full') for (let q = 0; q < 4; q++) {
+      const a = -Math.PI / 2 + q * TAU / 4, p = polar(a, R + px(10)), o = { size: 10.5 }
+      const b = box(Stage.clock(q * spanNow * 250), p.x, p.y, o)
+      if (taken.some(k => overlaps(k, b))) continue
+      taken.push(b); draw(b, RING, 0.7, o)
+    }
+    // each ring says what it is and how many contacts it holds; the last stretch before north is always empty
+    for (const k of ORDER) {
+      const o = { size: tiny ? 9.5 : 10.5 }
+      const text = counts[k] ? `${k} ${counts[k]}` : k
+      const w0 = box(text, 0, 0, o).w
+      const b = box(text, cx - w0 / 2 - px(4), cy - ringR[k] + px(1), o)
+      if (taken.some(q => overlaps(q, b))) continue
+      taken.push(b); draw(b, counts[k] ? '#c6d0ee' : RING, counts[k] ? 0.85 : 0.5, o)
+    }
+    // the name of the contact under the arm, then the failed ones
+    const label = (name, p, col, size, weight, extra = 0) => {
+      const lo = { size, weight, maxWidth: Math.min(px(190), W * 0.4) }
+      const dx = p.x - cx, dy = p.y - cy, dl = Math.hypot(dx, dy) || 1
+      const nx = -dy / dl, ny = dx / dl, off = px(15) + extra
+      const w0 = box(name, 0, 0, lo).w, h0 = px(size * 1.25)
+      // beside the arm first (the arm itself runs along the radius), then along it
+      for (const [ux, uy] of [[nx, ny], [-nx, -ny], [dx / dl, dy / dl], [-dx / dl, -dy / dl]]) {
+        const b = box(name, p.x + ux * (off + Math.abs(ux) * w0 / 2), p.y + uy * (off + Math.abs(uy) * h0 / 2), lo)
+        if (taken.some(k => overlaps(k, b))) continue
+        taken.push(b); draw(b, col, 1, lo); return true
+      }
+      return false
+    }
+    if (item && lock && !item.pseudo) label(item.label, lock, '#ffffff', 13.5, 600)
+    for (const h of hel) taken.push({ x0: h.p.x - h.size * 1.4, y0: h.p.y - h.size * 1.4, x1: h.p.x + h.size * 1.4, y1: h.p.y + h.size * 1.4 })   // labels keep clear of every helper
+    for (const h of hel) {                       // each helper: name and steps, and in full mode what it is doing now
+      if (h.out < 0.5) continue
+      label(Stage.agentTag(h.g, { size: 11.5, weight: 600, maxWidth: Math.min(px(190), W * 0.4) }), h.p, KINDS.agent.color, 11.5, 600, h.size)
+      if (mode === 'full' && Stage.settings.labels === 'full' && hel.length <= 3) label(Stage.agentNow(h.g), { x: h.p.x, y: h.p.y + px(14) }, h.g.cur ? KINDS[h.g.cur.kind].color : '#a9b4d6', 11, 500, h.size + px(2))
+    }
+    if (mode === 'full' && Stage.settings.labels === 'full') {
+      let n = 0
+      for (const c of [...contacts].reverse()) { if (!c.ac.error || n >= 3 || !c.isNow) continue; if (label(c.ac.label, c.p, '#ff9a9a', 11.5, 500)) n++ }
+    }
+  }
+
+  // point at a contact to read it
+  if (!tiny && mouse.x >= 0) {
+    let best = null, bd = 1e18
+    for (const c of contacts) { const d = Math.min(Math.hypot(c.p.x - mouse.x, c.p.y - mouse.y), Math.hypot(c.head.x - mouse.x, c.head.y - mouse.y)); if (d < bd && d < px(12)) { bd = d; best = c } }
+    if (best) {
+      const ac = best.ac, secs = ((ac.end || now) - ac.start) / 1000
+      const text = `${KINDS[ac.kind].verb} ${ac.label}  ·  ${secs < 10 ? secs.toFixed(1) : Math.round(secs)}s${ac.error ? '  ·  failed' : ''}  ·  turn ${best.tn.n}`
+      const to = { size: 12, maxWidth: W - 2 * m - px(20) }
+      const b = box(text, best.p.x, best.p.y - px(20), to)
+      ctx.globalAlpha = 0.95; ctx.fillStyle = '#141a2c'
+      const bx = Math.max(m, b.x0 - px(9)), bw = Math.min(W - m - bx, b.w + px(18))
+      ctx.fillRect(bx, b.y0 - px(4), bw, b.h + px(8))
+      mark('tip', bx, b.y0 - px(4), bx + bw, b.y1 + px(4))
+      draw(b, '#e8ecf5', 1, to)
+    }
+  }
+  ctx.globalAlpha = 1
+})
+</script></body></html>

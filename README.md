@@ -1,0 +1,184 @@
+# claudess
+
+Watch a Claude Code session as it happens. claudess reads the session log that Claude Code
+already writes on your computer and draws it live: every tool call, file, failure, turn and
+sub-agent, in thirteen different designs.
+
+![The thirteen designs](docs/screenshots/gallery.png)
+
+- **Live.** Each action appears when it starts and stays for as long as it really takes.
+- **Sub-agents show their own progress.** Each one grows with every step, takes the colour
+  of the step it is on, and is labelled with its name, step count and current step.
+- **Local.** The feed listens on `127.0.0.1` only. Nothing is uploaded, nothing is downloaded,
+  and the pages load nothing from the internet.
+- **No dependencies.** One Node script and plain HTML pages. No `npm install`, no build step.
+
+claudess is an independent project. It is not made by, or affiliated with, Anthropic.
+
+## Try it in one minute
+
+You need [Node](https://nodejs.org) 18 or newer. You do not need Claude Code for this step.
+
+```sh
+git clone <this repository> claudess
+cd claudess
+node bin/claudess-web.js --sample
+```
+
+Your browser opens the gallery and a made-up session plays for about 70 seconds: a request,
+some reading and editing, two sub-agents working at once, a failed test, a fix. Pick any design.
+
+## Use it with Claude Code
+
+There are two ways to run it. Both show the same thirteen designs.
+
+### In your browser (Linux, macOS, Windows)
+
+```sh
+node bin/claudess-web.js
+```
+
+Then use Claude Code in any terminal, as usual. claudess follows the newest session on the
+computer and switches by itself when you start another one.
+
+| Option | What it does |
+|---|---|
+| `--here` | Follow only the sessions of the current folder |
+| `--design <name>` | Open one design directly, for example `--design nebula` |
+| `--port <n>` | Listen on a fixed port (default: any free port) |
+| `--no-open` | Do not open the browser; print the address only |
+| `--sample` | Play the made-up session (`--loop` to repeat it) |
+
+### In one window (Linux desktop)
+
+```sh
+bin/claudess
+```
+
+This opens Claude Code in a real terminal on the left and the visual on the right, in a single
+window. Any arguments are passed on to `claude`.
+
+| Key | What it does |
+|---|---|
+| `F11` | Full screen on and off |
+| `Ctrl+Shift+D` | Choose another design |
+| `Ctrl+Shift+L` | Change the layout: side by side, visual on top, visual only |
+| `Ctrl+Shift+N` | Show or hide the visual |
+| `Ctrl+Shift+C` / `V` | Copy and paste in the terminal |
+
+It uses parts that ship with Ubuntu Desktop: Python 3, GTK 3, VTE and WebKitGTK. On other
+distributions, run `bin/claudess` once; if something is missing it names the packages to install.
+
+## Install
+
+Installing is optional: everything runs straight from this folder. To have the commands on
+your `PATH`:
+
+```sh
+./install.sh        # links claudess and claudess-web into ~/.local/bin; no sudo, no downloads
+./uninstall.sh      # removes them again (add --purge to also remove your settings)
+```
+
+On Windows, run `node bin\claudess-web.js` from this folder, or `npm install -g .` to get the
+`claudess-web` command.
+
+## The designs
+
+| | Design | What it shows |
+|---|---|---|
+| 1 | **Nebula** | An instrument: the turn as a clock, context as the cloud, files as bodies |
+| 2 | **Constellation** | Each turn draws its own star chart, star by star |
+| 3 | **Flow River** | Work as water: the width of each stream is its real volume |
+| 4 | **Metro Map** | A live timetable: a train runs for as long as each action takes |
+| 5 | **Code City** | Your real folders as districts; edits light the windows |
+| 6 | **Neural Web** | Which kind of work follows which: the habits of the session |
+| 7 | **Waterfall** | The exact start and length of every action |
+| 8 | **Code Rain** | Rain made of the real commands, files and words |
+| 9 | **Growing Tree** | One tree per session; failed branches wither |
+| 10 | **Radar** | A sweep tied to the turn; failures are locked targets |
+| 11 | **Aquarium** | Files as fish that grow with use and school by folder |
+| 12 | **Orchestra** | Each kind of work is a string; a turn becomes a tune |
+| 13 | **Mission Control** | Every number, plainly |
+
+More about each one, with a picture: [docs/DESIGNS.md](docs/DESIGNS.md).
+
+Every design has a **Settings** button: layout, pace, labels, the numbers line, sound and
+background. Your choices are kept in `~/.config/claudess/settings.json`.
+
+## How it works
+
+```
+Claude Code ──writes──▶ ~/.claude/projects/<folder>/<session>.jsonl
+                                   │  (and one log per sub-agent beside it)
+                                   ▼
+                    feed/server.js   reads new lines as they are written
+                                   │  and sends them as events to 127.0.0.1
+                                   ▼
+                    web/stage.js     keeps the facts of the session
+                                   │
+                                   ▼
+                    web/<design>.html draws them
+```
+
+claudess only reads. It never writes to Claude Code's files, never changes its settings, and
+needs no hooks or plugins. Details, and how to write a design of your own:
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+### Privacy
+
+- The feed binds to `127.0.0.1`, so it cannot be reached from another computer.
+- It serves only the pages in `web/`, and accepts settings only from a fixed list of values.
+- It makes no outgoing connections. The pages reference no outside address; a test checks this.
+- What is shown comes from your session log: file names, commands and the first words of
+  messages. Keep that in mind before sharing your screen.
+
+### Sending events from another tool
+
+Anything can post an event to a running feed, which is how another command-line tool can
+appear in the same picture:
+
+```sh
+curl -X POST http://127.0.0.1:<port>/hook \
+  -H 'Content-Type: application/json' \
+  -d '{"kind":"tool","id":"1","name":"Bash","detail":"make build"}'
+```
+
+## Tests
+
+```sh
+node --test
+```
+
+The tests start a feed on the made-up sample session and check what it reports, that
+sub-agents are linked to the step that launched them, that nothing outside `web/` is served,
+and that every page parses and loads nothing from the internet. They need no network.
+
+## What is in this folder
+
+| Path | What it is |
+|---|---|
+| `bin/claudess-web.js` | The browser version (any system) |
+| `bin/claudess` | The one-window version (Linux desktop) |
+| `feed/server.js` | The local event feed |
+| `web/` | The shared engine `stage.js`, the gallery and the thirteen designs |
+| `samples/sample.js` | The made-up session, used by `--sample` and by the tests |
+| `test/` | The tests |
+| `docs/` | Design notes, architecture, screenshots |
+| `install.sh`, `uninstall.sh` | Put the commands on your `PATH`, and remove them again |
+
+## Known limits
+
+- It depends on the format of Claude Code's session logs, which is not a published interface
+  and can change between versions. If a new version changes it, the feed is the one file to adapt.
+- The size of the model's context window is not in the log: 200k is assumed, or 1M once more
+  than 200k is in use.
+- In the smallest panels, labels are shortened or replaced by a step count.
+- The one-window version runs on Linux desktops only.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+
+## Licence
+
+[MIT](LICENSE).

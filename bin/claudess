@@ -1,0 +1,353 @@
+#!/usr/bin/env python3
+"""claudess: Claude Code in one window with a live visual of the session beside it.
+
+Left: a real terminal (VTE, the engine GNOME Terminal uses) running Claude Code.
+Right: the visual in real pixels (WebKit, the web view that ships with GNOME).
+
+This launcher is for Linux desktops. It uses Python, GTK 3, VTE, WebKitGTK and Node,
+all of which ship with Ubuntu Desktop; nothing is downloaded. On macOS and Windows,
+or without these parts, use `claudess-web` instead: the same visuals in a browser.
+The event feed listens on this computer only (127.0.0.1) and reads Claude Code's
+own session log.
+
+  claudess [arguments passed on to claude]
+  claudess --help | --version        (of claudess itself; everything else goes to claude)
+
+  F11 full screen on/off - Ctrl+Shift+C / V copy and paste
+  Ctrl+Shift+N show/hide the visual - Ctrl+Shift+D choose another design
+  Ctrl+Shift+L change the layout: side by side, visual on top, visual only
+"""
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))   # the claudess folder
+FEED = os.path.join(ROOT, "feed", "server.js")
+WEB = os.path.join(ROOT, "web")
+
+
+def version():
+    try:
+        with open(os.path.join(ROOT, "package.json")) as found:
+            return json.load(found).get("version", "?")
+    except (OSError, ValueError):
+        return "?"
+
+
+if len(sys.argv) == 2 and sys.argv[1] in ("--help", "-h"):
+    print(__doc__.strip())
+    sys.exit(0)
+if len(sys.argv) == 2 and sys.argv[1] in ("--version", "-v"):
+    print(f"claudess {version()}")
+    sys.exit(0)
+
+MISSING = """claudess: this window needs parts of the Linux desktop that were not found ({what}).
+
+  Ubuntu / Debian   sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-vte-2.91 gir1.2-webkit2-4.1
+  Fedora            sudo dnf install python3-gobject gtk3 vte291 webkit2gtk4.1
+  Arch              sudo pacman -S python-gobject gtk3 vte3 webkit2gtk-4.1
+
+Or use the browser version, which needs only Node and works on any system:
+  claudess-web"""
+
+try:
+    import gi
+
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    gi.require_version("Vte", "2.91")
+    try:
+        gi.require_version("WebKit2", "4.1")
+    except ValueError:
+        gi.require_version("WebKit2", "4.0")  # older desktops ship this one
+    from gi.repository import Gdk, Gio, GLib, Gtk, Pango, Vte, WebKit2  # noqa: E402
+except (ImportError, ValueError) as problem:
+    sys.exit(MISSING.format(what=problem))
+# set only by the self-check: run this command instead of claude, save a picture, quit
+CHECK = os.environ.get("CLAUDESS_CHECK")
+# the design shown last time is shown again next time
+CHOICE = os.path.join(GLib.get_user_config_dir(), "claudess", "design")
+# the settings chosen in the visual's Settings panel; the layout one is applied here
+SETTINGS = os.path.join(GLib.get_user_config_dir(), "claudess", "settings.json")
+LAYOUTS = ["side", "top", "full"]
+
+
+def read_settings():
+    try:
+        with open(SETTINGS) as saved:
+            found = json.load(saved)
+        return found if isinstance(found, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+# the colours of Ubuntu's own terminal, so Claude Code looks the way it does there
+BACKGROUND = "#300a24"
+FOREGROUND = "#ffffff"
+PALETTE = [
+    "#2e3436", "#cc0000", "#4e9a06", "#c4a000", "#3465a4", "#75507b", "#06989a", "#d3d7cf",
+    "#555753", "#ef2929", "#8ae234", "#fce94f", "#729fcf", "#ad7fa8", "#34e2e2", "#eeeeec",
+]
+
+
+def rgba(text):
+    color = Gdk.RGBA()
+    color.parse(text)
+    return color
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def start_feed():
+    """Starts the local event feed for the sessions of this folder. Returns (process, url)."""
+    node = shutil.which("node")
+    if not node:
+        return None, None
+    logs = os.path.join(os.path.expanduser("~/.claude/projects"), re.sub(r"[^A-Za-z0-9]", "-", os.getcwd()))
+    os.makedirs(logs, exist_ok=True)
+    port = free_port()
+    feed = subprocess.Popen(
+        [node, FEED, logs],
+        env={**os.environ, "PORT": str(port)},
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    for _ in range(40):  # wait until it answers, up to two seconds
+        try:
+            socket.create_connection(("127.0.0.1", port), timeout=0.05).close()
+            break
+        except OSError:
+            time.sleep(0.05)
+    return feed, f"http://127.0.0.1:{port}/"
+
+
+class Window(Gtk.Window):
+    def __init__(self, url, command):
+        super().__init__(title="Claudess")
+        self.set_default_size(1600, 900)
+        self.code = 0
+
+        self.terminal = Vte.Terminal()
+        try:
+            font = Gio.Settings.new("org.gnome.desktop.interface").get_string("monospace-font-name")
+        except Exception:
+            font = "Monospace 12"
+        self.terminal.set_font(Pango.FontDescription(font))
+        self.terminal.set_colors(rgba(FOREGROUND), rgba(BACKGROUND), [rgba(c) for c in PALETTE])
+        self.terminal.set_scrollback_lines(10000)
+        self.terminal.set_mouse_autohide(True)
+        self.terminal.set_allow_hyperlink(True)
+        self.terminal.set_bold_is_bright(False)
+        self.terminal.connect("child-exited", self.on_exit)
+        self.terminal.connect("window-title-changed", lambda t: self.set_title(t.get_window_title() or "Claudess"))
+
+        self.view = None
+        if url:
+            self.view = WebKit2.WebView()
+            self.view.set_background_color(rgba("#070912"))
+            # sound is a setting the person turns on; it must not wait for a click each start
+            self.view.get_settings().set_media_playback_requires_user_gesture(False)
+            self.base = url
+            page = "nebula.html"
+            try:
+                with open(CHOICE) as saved:
+                    name = saved.read().strip()
+                if re.fullmatch(r"[a-z]+\.html", name) and os.path.exists(os.path.join(WEB, name)):
+                    page = name
+            except OSError:
+                pass
+            if CHECK:
+                page = "nebula.html" + ("" if os.environ.get("CLAUDESS_LIVE") else "?demo=read")
+            self.view.connect("load-changed", self.on_load)
+            self.view.load_uri(url + page)
+            self.view.set_size_request(320, -1)
+
+        self.layout = None
+        self.sized = False
+        if self.view:
+            self.paned = Gtk.Paned()
+            self.add(self.paned)
+            self.connect("size-allocate", self.on_size)
+            self.apply_layout(read_settings().get("layout", "side"))
+            # the Settings panel writes the file; follow it so a change there applies at once
+            os.makedirs(os.path.dirname(SETTINGS), exist_ok=True)
+            self.watch = Gio.File.new_for_path(SETTINGS).monitor_file(Gio.FileMonitorFlags.NONE, None)
+            self.watch.connect("changed", lambda *_: self.apply_layout(read_settings().get("layout", "side")))
+        else:
+            self.add(self.terminal)
+
+        self.connect("key-press-event", self.on_key)
+        self.connect("destroy", Gtk.main_quit)
+        self.is_full = False
+
+        self.terminal.spawn_async(
+            Vte.PtyFlags.DEFAULT,
+            os.getcwd(),
+            command,
+            [f"{k}={v}" for k, v in {**os.environ, "COLORTERM": "truecolor", "TERM": "xterm-256color"}.items()],
+            GLib.SpawnFlags.SEARCH_PATH,
+            None,
+            None,
+            -1,
+            None,
+            None,
+            None,
+        )
+        self.terminal.grab_focus()
+
+    def on_load(self, view, event):
+        # remember which design is on screen, so the next start opens it
+        if event != WebKit2.LoadEvent.FINISHED or CHECK:
+            return
+        name = (view.get_uri() or "").split("?")[0].rsplit("/", 1)[-1]
+        if re.fullmatch(r"[a-z]+\.html", name) and name != "index.html":
+            try:
+                os.makedirs(os.path.dirname(CHOICE), exist_ok=True)
+                with open(CHOICE, "w") as out:
+                    out.write(name)
+            except OSError:
+                pass
+
+    def apply_layout(self, name):
+        """Side by side, the visual on top, or the visual alone. The terminal keeps running in all three."""
+        if name not in LAYOUTS or name == self.layout:
+            return
+        self.layout = name
+        for child in (self.terminal, self.view):
+            if child.get_parent():
+                self.paned.remove(child)
+        if name == "top":
+            self.paned.set_orientation(Gtk.Orientation.VERTICAL)
+            self.paned.pack1(self.view, False, False)
+            self.paned.pack2(self.terminal, True, False)
+        else:
+            self.paned.set_orientation(Gtk.Orientation.HORIZONTAL)
+            self.paned.pack1(self.terminal, True, False)
+            self.paned.pack2(self.view, True if name == "full" else False, False)
+        self.view.set_size_request(320 if name == "side" else -1, 220 if name == "top" else -1)
+        self.paned.show_all()
+        self.terminal.set_visible(name != "full")
+        self.view.set_visible(True)
+        self.place_divider()
+        if name != "full":
+            self.terminal.grab_focus()
+
+    def place_divider(self):
+        box = self.paned.get_allocation()
+        if box.width < 400:
+            return
+        if self.layout == "top":
+            self.paned.set_position(int(box.height * 0.42))
+        elif self.layout == "side":
+            self.paned.set_position(int(box.width * 0.62))
+
+    def on_size(self, _widget, box):
+        # the first time the window has its size, set the divider for the layout
+        if not self.sized and box.width > 400:
+            self.sized = True
+            self.place_divider()
+
+    def on_key(self, _widget, event):
+        ctrl_shift = Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK
+        held = event.state & Gtk.accelerator_get_default_mod_mask()
+        key = Gdk.keyval_name(event.keyval) or ""
+        if key == "F11":
+            self.is_full = not self.is_full
+            self.fullscreen() if self.is_full else self.unfullscreen()
+            return True
+        if held == ctrl_shift and key.lower() == "c":
+            self.terminal.copy_clipboard_format(Vte.Format.TEXT)
+            return True
+        if held == ctrl_shift and key.lower() == "v":
+            self.terminal.paste_clipboard()
+            return True
+        if held == ctrl_shift and key.lower() == "l" and self.view:
+            # write the next layout to the settings file; the watch above applies it
+            found = read_settings()
+            found["layout"] = LAYOUTS[(LAYOUTS.index(self.layout or "side") + 1) % len(LAYOUTS)]
+            try:
+                with open(SETTINGS, "w") as out:
+                    json.dump(found, out)
+            except OSError:
+                pass
+            self.apply_layout(found["layout"])
+            return True
+        if held == ctrl_shift and key.lower() == "d" and self.view:
+            self.view.set_visible(True)
+            self.view.load_uri(self.base + "index.html")
+            return True
+        if held == ctrl_shift and key.lower() == "n" and self.view:
+            self.view.set_visible(not self.view.get_visible())
+            return True
+        return False
+
+    def on_exit(self, _terminal, status):
+        self.code = os.waitstatus_to_exitcode(status) if status >= 0 else 1
+        if not CHECK:
+            self.destroy()
+
+
+def self_check(window):
+    """Saves what the terminal side shows (as text) and the Nebula side (as a picture), then quits."""
+    import base64
+
+    text = window.terminal.get_text_format(Vte.Format.TEXT)
+    with open(CHECK.replace(".png", ".txt"), "w") as out:
+        out.write((text[0] if isinstance(text, tuple) else text) or "")
+        box = window.terminal.get_allocation()
+        out.write(f"\nterminal {window.terminal.get_column_count()}x{window.terminal.get_row_count()} cells, {box.width}x{box.height} px\n")
+
+    def done(view, result):
+        try:
+            data = view.run_javascript_finish(result).get_js_value().to_string()
+            with open(CHECK, "wb") as out:
+                out.write(base64.b64decode(data.split(",", 1)[1]))
+        finally:
+            window.destroy()
+
+    if window.view:
+        window.view.run_javascript("document.getElementById('view').toDataURL('image/png')", None, done)
+    else:
+        window.destroy()
+    return False
+
+
+def main():
+    claude = shutil.which("claude")
+    if not claude and not CHECK:
+        sys.exit("claudess: the 'claude' command was not found. Install Claude Code first: https://claude.com/claude-code")
+    command = ["/bin/sh", "-c", "printf 'terminal works\\n'; sleep 30"] if CHECK else [claude, *sys.argv[1:]]
+
+    feed, url = start_feed()
+    if not url:
+        print("claudess: Node was not found, so the visual is off. Claude Code still runs.", file=sys.stderr)
+
+    window = Window(url, command)
+    window.show_all()
+    if window.view:
+        window.terminal.set_visible(window.layout != "full")  # show_all would bring a hidden terminal back
+    if CHECK:
+        GLib.timeout_add(4000, self_check, window)
+    else:
+        window.maximize()
+    # Ctrl+C belongs to Claude Code inside the terminal, not to this launcher
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        Gtk.main()
+    finally:
+        if feed:
+            feed.terminate()
+    sys.exit(window.code)
+
+
+if __name__ == "__main__":
+    main()

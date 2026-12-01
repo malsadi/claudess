@@ -1,0 +1,542 @@
+// stage.js: the shared engine of the claudess visuals.
+//
+// It does three jobs for a design:
+//   1. Session: follows the local event feed (/events) and keeps the facts of the
+//      session: turns, actions with real start and end times, files, context, failures.
+//   2. Stage: measures the panel and gives the design one scaled drawing area, with
+//      size modes, so a design never uses fixed positions.
+//   3. Containment: every label and shape drawn through the stage is clamped inside
+//      the panel, and with ?check anything that still lands outside is recorded.
+//
+// Nothing is loaded from the internet. Times are real clock times in milliseconds.
+
+const Stage = (() => {
+  // every design: file name, title, one line for the gallery
+  const DESIGNS = [
+    ['nebula', 'Nebula', 'An instrument: the turn as a clock, context as the cloud, files as bodies'],
+    ['galaxy', 'Constellation', 'Each turn draws its own constellation of real actions'],
+    ['river', 'Flow River', 'Work as water: the width of each stream is its real volume'],
+    ['metro', 'Metro Map', 'A live timetable: a train runs for as long as each action takes'],
+    ['city', 'Code City', 'Your real folders as districts; edits light the windows'],
+    ['brain', 'Neural Web', 'Which tool follows which: the habits of this session'],
+    ['timeline', 'Waterfall', 'The exact start and length of every action'],
+    ['matrix', 'Code Rain', 'Rain made of the real commands, files and words'],
+    ['tree', 'Growing Tree', 'One tree per session; failed branches wither'],
+    ['radar', 'Radar', 'A sweep tied to the turn; failures are locked targets'],
+    ['aquarium', 'Aquarium', 'Files as fish that grow with use and school by folder'],
+    ['orchestra', 'Orchestra', 'Each kind of work is an instrument; a turn becomes a tune'],
+    ['control', 'Mission Control', 'Every number, plainly'],
+  ]
+  const KINDS = {
+    read: { color: '#5aa2ff', verb: 'Reading' },
+    edit: { color: '#ffa64d', verb: 'Editing' },
+    run: { color: '#6fe08a', verb: 'Running' },
+    find: { color: '#4fd8d2', verb: 'Searching' },
+    web: { color: '#4fd8d2', verb: 'Fetching' },
+    agent: { color: '#b98cff', verb: 'Agent' },
+    other: { color: '#b98cff', verb: 'Using' },
+    you: { color: '#dfe6ff', verb: '' },
+  }
+  const params = new URLSearchParams(location.search)
+  const isDemo = params.has('demo')
+  const isCheck = params.has('check')
+  const isMini = params.has('mini')
+
+  const base = p => String(p).split(/[\\/]/).pop()
+  const clip = (s, n = 40) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s }
+  const hash = s => { let h = 2166136261; for (const c of String(s)) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return (h >>> 0) / 4294967296 }
+
+  function classify(ev) {
+    const t = ev.name, d = ev.detail || ''
+    if (t === 'Read') return { kind: 'read', label: base(ev.file || d), file: ev.file || d }
+    if (t === 'Edit' || t === 'Write' || t === 'NotebookEdit') return { kind: 'edit', label: base(ev.file || d), file: ev.file || d }
+    if (t === 'Bash') return { kind: 'run', label: clip(d) }
+    if (t === 'Grep' || t === 'Glob') return { kind: 'find', label: clip(d) }
+    if (t === 'WebSearch') return { kind: 'find', label: clip('web: ' + d) }
+    if (t === 'WebFetch') return { kind: 'web', label: clip(d.replace(/^https?:\/\//, '')) }
+    if (t === 'Agent' || t === 'Task') return { kind: 'agent', label: clip(d) }
+    return { kind: 'other', label: clip(String(t).replace(/^mcp__/, '').replace(/__/g, ' ')) }
+  }
+
+  // ---- 1. Session ------------------------------------------------------------------
+  const S = {
+    turns: [],            // { n, start, end, actions: [] }
+    turn: null,           // the open turn, if any
+    files: new Map(),     // file path -> { name, reads, edits, last, angle }
+    byId: new Map(),      // tool id -> action
+    agents: new Map(),    // launch step id -> a helper (sub-agent) and its own record: see newAgent
+    agentIds: new Map(),  // the helper's own id -> the same record
+    agentNotes: new Map(),// the helper's own id -> { parent, label, type }, as its log names them
+    cracks: [],           // failures: { key, start, healed }
+    queue: [],            // actions waiting to be shown
+    active: null,         // the action on screen: { action | pseudo, since }
+    ripples: [],
+    texts: [],            // the last things said or asked, shortened by the feed: { kind, text, t }
+    ctx: 0, out: 0, model: '', lastT: 0, lastSeen: 0,
+  }
+  const listeners = []
+  // an event is live when it happened just now; older ones only build the record
+  const isLive = ev => Math.abs(Date.now() - (ev.t || 0)) < 8000
+
+  function reset() {
+    S.turns.length = 0; S.turn = null; S.files.clear(); S.byId.clear(); S.agents.clear(); S.agentIds.clear(); S.agentNotes.clear()
+    S.cracks.length = 0; S.queue.length = 0; S.texts.length = 0; S.active = null; S.ctx = 0; S.out = 0; S.model = ''
+  }
+  function openTurn(t) {
+    if (S.turn && !S.turn.end) S.turn.end = Math.max(S.turn.start, S.lastT || t)
+    S.turn = { n: S.turns.length + 1, start: t, end: null, actions: [] }
+    S.turns.push(S.turn)
+    if (S.turns.length > 400) S.turns.shift()
+  }
+  function enqueue(item) { S.queue.push(item); while (S.queue.length > 8) S.queue.shift() }
+
+  // ---- helpers (sub-agents): each keeps the record of its own work ---------------------------
+  const newAgent = (id, label, t) => ({
+    id, label, type: '', aid: null, start: t, end: null,
+    steps: 0, fails: 0, by: {},        // how much it has done, and of what kind
+    cur: null,                         // the step it is on: { id, kind, label, since }
+    open: new Map(),                   // its steps still running
+    trail: [],                         // its latest steps in order, at most 400: { id, kind, label, t, end, error }
+    files: new Set(), ctx: 0, out: 0,
+    began: t, last: t,                 // real times of its first and latest step
+    seen: Date.now(), pulse: 0, failPulse: 0, waiting: 0,
+  })
+  function dropAgent(g) { S.agents.delete(g.id); if (g.aid) S.agentIds.delete(g.aid) }
+  function agentFor(ev, t) {
+    let g = S.agentIds.get(ev.agent)
+    if (g) return g
+    const note = S.agentNotes.get(ev.agent) || {}
+    g = note.parent && S.agents.get(note.parent)
+    if (!g || (g.aid && g.aid !== ev.agent)) { g = newAgent(note.parent || ev.agent, note.label || 'Helper', t); S.agents.set(g.id, g) }
+    g.aid = ev.agent; g.type = note.type || ''; g.waiting = 0; g.began = t
+    if (!g.label) g.label = note.label || 'Helper'
+    S.agentIds.set(ev.agent, g)
+    return g
+  }
+  function agentEvent(ev, live, t) {
+    if (ev.kind === 'agent_start') S.agentNotes.set(ev.agent, { parent: ev.parent, label: ev.label, type: ev.type })
+    const wall = live ? Date.now() : t
+    if (ev.kind === 'agent_done') {
+      const g = S.agentIds.get(ev.agent)
+      if (!g) return
+      g.cur = null; g.open.clear(); g.last = t
+      if (live) g.end = Date.now(); else dropAgent(g)
+      return
+    }
+    const g = agentFor(ev, t)
+    g.last = Math.max(g.last, t); g.seen = wall; g.waiting = 0
+    if (g.end) { g.end = null; g.start = wall }          // it was sent more work
+    if (ev.kind === 'tool') {
+      const c = classify(ev)
+      g.steps++; g.by[c.kind] = (g.by[c.kind] || 0) + 1
+      if (c.file) g.files.add(c.file)
+      g.cur = { id: ev.id, kind: c.kind, label: c.label, since: wall, t, end: 0, error: false }
+      g.open.set(ev.id, g.cur); g.pulse = wall
+      g.trail.push(g.cur); if (g.trail.length > 400) g.trail.shift()
+      if (live) sound('tick', c.kind)
+    } else if (ev.kind === 'tool_done') {
+      const st = g.open.get(ev.id)
+      if (!g.open.delete(ev.id)) return
+      st.end = t
+      if (ev.error) { g.fails++; g.failPulse = wall; st.error = true }
+      if (g.cur && g.cur.id === ev.id) g.cur = [...g.open.values()].pop() || null
+    } else if (ev.kind === 'usage') {
+      g.ctx = ev.ctx || g.ctx; g.out += ev.out || 0
+    }
+  }
+  /** One short line about a helper: what it is, how much it has done, what it is on now. */
+  function agentLine(g, detail = true) {
+    const parts = [g.label || 'Helper']
+    if (g.steps) parts.push(`${g.steps} step${g.steps === 1 ? '' : 's'}`)
+    if (g.fails) parts.push(`${g.fails} failed`)
+    if (detail) parts.push(agentNow(g).toLowerCase())
+    return parts.join(' · ')
+  }
+  /** A helper's name and count cut to a width: the name gives way first, the count always stays. */
+  function agentTag(g, o = {}) {
+    ctx.font = font(o.size || 12.5, o.weight || 400)
+    const max = Math.min(o.maxWidth || G.W, G.W - 2 * G.m), full = agentLine(g, false)
+    if (!g.steps || ctx.measureText(full).width <= max) return full
+    // drop the failures, then the word "steps", before cutting the name down to a stub
+    for (const least of [12, 5]) for (const tail of [` · ${g.steps} steps${g.fails ? ` · ${g.fails} failed` : ''}`, ` · ${g.steps} steps`, ` · ${g.steps}`]) {
+      const name = fit(g.label || 'Helper', max - ctx.measureText(tail).width)
+      if (name.length >= least) return name + tail
+    }
+    return `${g.steps} steps`
+  }
+  /** The last resort, when a helper's label finds no clear spot: its step count on a small dark
+   *  plate right by its shape (centre x, y, radius r), so no helper is ever left unnumbered. */
+  function agentPlate(g, x, y, r, taken = []) {
+    const o = { size: 10.5, weight: 700 }, text = String(g.steps), w = box(text, 0, 0, o).w
+    let best = null
+    for (const [dx, dy] of [[0, 1], [0, -1], [1, 0], [-1, 0], [0.75, 0.75], [-0.75, 0.75], [0.75, -0.75], [-0.75, -0.75]]) {
+      const b = box(text, x + dx * (r + w / 2 + px(7)), y + dy * (r + px(11)), o)
+      best = best || b
+      if (!taken.some(k => overlaps(k, b, px(4)))) { best = b; break }
+    }
+    ctx.save()
+    ctx.globalCompositeOperation = 'source-over'; ctx.shadowBlur = 0
+    ctx.globalAlpha = 0.9; ctx.fillStyle = '#0b0e1a'
+    ctx.fillRect(best.x0 - px(4), best.y0 - px(1), best.w + px(8), best.h + px(2))
+    draw(best, g.cur ? KINDS[g.cur.kind].color : KINDS.agent.color, 1, o)
+    ctx.restore()
+    taken.push({ ...best, x0: best.x0 - px(4), x1: best.x1 + px(4) })
+  }
+  /** What a helper is doing at this moment, in a few words. */
+  const agentNow = g => g.end ? 'Finished' : g.cur ? `${KINDS[g.cur.kind].verb} ${g.cur.label}`.trim() : g.steps ? 'Thinking' : 'Starting'
+
+  function handle(ev) {
+    if (ev.kind === '_reset') return reset()
+    if (ev.kind === '_live' || ev.kind === 'source') return
+    const live = isLive(ev)
+    const t = ev.t || Date.now()
+    if (ev.agent) {                            // a helper's own steps go to its own record, not the main one
+      if (live) S.lastSeen = Date.now()
+      return agentEvent(ev, live, t)
+    }
+    S.lastT = Math.max(S.lastT, t)
+    if (live) S.lastSeen = Date.now()
+    if ((ev.kind === 'prompt' || ev.kind === 'text' || ev.kind === 'done') && ev.detail) { S.texts.push({ kind: ev.kind, text: ev.detail, t }); if (S.texts.length > 60) S.texts.shift() }
+    if (ev.kind === 'prompt') {
+      openTurn(t)
+      if (live) enqueue({ pseudo: 'request', kind: 'you', label: 'Your request', start: t, end: t })
+    } else if (ev.kind === 'tool') {
+      if (!S.turn || S.turn.end) openTurn(t)
+      const c = classify(ev)
+      const a = { id: ev.id, kind: c.kind, label: c.label, file: c.file, start: t, end: null, error: false }
+      S.turn.actions.push(a); S.byId.set(ev.id, a)
+      if (S.byId.size > 6000) S.byId.delete(S.byId.keys().next().value)
+      if (c.file) {
+        let f = S.files.get(c.file)
+        if (!f) { f = { path: c.file, name: c.label, reads: 0, edits: 0, last: 0, angle: hash(c.file) * 6.2832 }; S.files.set(c.file, f) }
+        if (c.kind === 'edit') f.edits++; else f.reads++
+        f.last = t
+      }
+      if (c.kind === 'agent' && !S.agents.has(ev.id)) S.agents.set(ev.id, newAgent(ev.id, c.label, t))
+      if (live) enqueue(a)
+    } else if (ev.kind === 'tool_done') {
+      const a = S.byId.get(ev.id)
+      if (!a) return
+      a.end = Math.max(a.start, t); a.error = !!ev.error
+      const key = a.file || a.kind
+      if (a.error) { S.cracks.push({ key, id: a.id, start: t, healed: 0 }); while (S.cracks.length > 4) S.cracks.shift() }
+      else for (const c of S.cracks) if (c.key === key && !c.healed) c.healed = live ? Date.now() : 1
+      const g = S.agents.get(ev.id)
+      // a helper sent to the background reports back at once and works on: its own log says when it ends
+      if (g && !g.end) { if (!live) { if (!g.aid) dropAgent(g) } else if (!g.aid) g.waiting = Date.now() }
+    } else if (ev.kind === 'usage') {
+      S.ctx = ev.ctx || S.ctx; S.out += ev.out || 0; S.model = ev.model || S.model
+    } else if (ev.kind === 'done') {
+      if (S.turn && !S.turn.end) {
+        S.turn.end = t
+        for (const a of S.turn.actions) if (!a.end) a.end = t
+        for (const g of [...S.agents.values()]) if (!g.aid && !(live && g.waiting)) dropAgent(g)
+        if (live) enqueue({ pseudo: 'answer', kind: 'you', label: 'Answer', start: t, end: t })
+      }
+    }
+    if (live && ev.kind === 'tool') sound('tick', classify(ev).kind)
+    if (live && ev.kind === 'done') sound('chime')
+    for (const fn of listeners) fn(ev, live)
+  }
+
+  /** Call once per frame: moves the display queue along and closes a turn that went quiet. */
+  function tick() {
+    const now = Date.now()
+    const pace = { fast: 800, normal: 1500, slow: 2600 }[settings.pace] || 1500
+    const least = S.queue.length > 2 ? Math.min(700, pace) : pace
+    const a = S.active
+    if (a && a.item.end && now - a.since >= least) { S.ripples.push({ item: a.item, start: now }); S.active = null }
+    if (a && !a.item.end && now - a.since > 600000) S.active = null
+    if (!S.active && S.queue.length) S.active = { item: S.queue.shift(), since: now }
+    if (S.turn && !S.turn.end && !isDemo && now - Math.max(S.lastT, S.lastSeen) > 600000) S.turn.end = S.lastT
+    for (let i = S.ripples.length - 1; i >= 0; i--) if (now - S.ripples[i].start > 1100) S.ripples.splice(i, 1)
+    for (let i = S.cracks.length - 1; i >= 0; i--) { const c = S.cracks[i]; if (c.healed && now - c.healed > 1400) S.cracks.splice(i, 1) }
+    for (const g of [...S.agents.values()]) {
+      if (g.end) { if (now - g.end > 900) dropAgent(g); continue }
+      if (g.waiting && now - g.waiting > 6000 && now - g.seen > 6000) g.end = now      // returned, and nothing more came
+      else if (!isDemo && now - g.seen > 600000) dropAgent(g)                           // went silent long ago
+    }
+  }
+
+  const working = () => !!(S.turn && !S.turn.end)
+  /** Context used as a share of the model's window. The window size is not in the log:
+   *  200k is assumed, or 1M once more than 200k is in use. */
+  function contextShare() {
+    const limit = S.ctx > 200000 || /1m/i.test(S.model) ? 1000000 : 200000
+    return { used: S.ctx, limit, share: Math.min(1, S.ctx / limit) }
+  }
+  function summary(turn) {
+    const by = {}
+    let failed = 0
+    for (const a of turn.actions) { by[a.kind] = (by[a.kind] || 0) + 1; if (a.error) failed++ }
+    return { by, failed, count: turn.actions.length, ms: (turn.end || Date.now()) - turn.start }
+  }
+  const clock = ms => { const s = Math.max(0, Math.round(ms / 1000)); return s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` }
+
+  function demo() {
+    const now = Date.now()
+    let id = 0
+    const ev = (t, kind, extra = {}) => handle({ kind, t: now + t * 1000, ...extra })
+    const tool = (t, name, detail, file, dur, error) => { const i = 'd' + ++id; ev(t, 'tool', { id: i, name, detail, file }); if (dur != null) ev(t + dur, 'tool_done', { id: i, error }) }
+    for (let k = 0; k < 9; k++) {                       // earlier turns, so the history strip has seals
+      const t0 = -2600 + k * 240, len = 30 + ((k * 37) % 150)
+      ev(t0, 'prompt')
+      const n = 3 + ((k * 5) % 9)
+      for (let j = 0; j < n; j++) {
+        const names = ['Read', 'Edit', 'Bash', 'Grep', 'Read', 'WebFetch', 'Edit']
+        const name = names[(j * 3 + k) % names.length], file = ['src/app.ts', 'src/feed.ts', 'README.md', 'package.json'][(j + k) % 4]
+        tool(t0 + 2 + (j * len) / n, name, name === 'Bash' ? 'npm test' : name === 'Grep' ? 'TODO' : 'docs.example.org', name === 'Read' || name === 'Edit' ? file : undefined, 1 + ((j * 7 + k) % 9), k === 4 && j === 2)
+      }
+      ev(t0 + len, 'done')
+    }
+    ev(-41, 'prompt')
+    tool(-38, 'Read', '', 'sphere-demo/PLAN.md', 2)
+    tool(-34, 'Grep', 'EventSource', undefined, 1.5)
+    tool(-30, 'Edit', '', 'sphere-demo/register.tsx', 3)
+    tool(-25, 'Edit', '', 'sphere-demo/register.tsx', 2)
+    tool(-21, 'Read', '', 'sphere-demo/server.js', 1)
+    tool(-17, 'Bash', 'npm run build && npm test')
+    tool(-12, 'Agent', 'explore the repository')
+    ev(-11.5, 'agent_start', { agent: 'h1', parent: 'd' + id, label: 'Explore the repository', type: 'Explore' })
+    const helper = (t, name, detail, file, dur, error) => { const i = 'h' + ++id; ev(t, 'tool', { agent: 'h1', id: i, name, detail, file }); if (dur != null) ev(t + dur, 'tool_done', { agent: 'h1', id: i, error }) }
+    helper(-11, 'Glob', '**/*.ts', undefined, 0.5)
+    helper(-10, 'Read', '', 'src/app.ts', 1)
+    helper(-8.6, 'Grep', 'EventSource', undefined, 0.8)
+    helper(-7.4, 'Read', '', 'src/feed.ts', 1.2)
+    helper(-5.8, 'Bash', 'npm ls --depth 0', undefined, 1, true)
+    helper(-4.2, 'Read', '', 'package.json', 0.9)
+    const steps = [['Read', '', 'src/scene.ts'], ['Grep', 'requestAnimationFrame'], ['Read', '', 'src/dots.ts'], ['Bash', 'git log --oneline'], ['Read', '', 'README.md'], ['Glob', 'tests/**']]
+    steps.forEach((s, k) => setTimeout(() => { const i = 'h' + ++id; handle({ kind: 'tool', agent: 'h1', id: i, name: s[0], detail: s[1], file: s[2], t: Date.now() }); setTimeout(() => handle({ kind: 'tool_done', agent: 'h1', id: i, t: Date.now() }), 1800) }, 1500 + k * 2600))
+    tool(-8, 'Read', '', 'sphere-demo/scene.ts', 1.5, true)
+    ev(-5, 'usage', { ctx: 96000, out: 4200, model: 'claude-fable-5-2' })
+    tool(-0.8, 'Read', '', 'sphere-demo/nebula.html')
+  }
+
+  function connect() {
+    loadSettings()
+    if (isDemo) return demo()
+    const es = new EventSource('/events')
+    es.onmessage = e => { try { handle(JSON.parse(e.data)) } catch (err) { console.error(err) } }
+  }
+
+  // ---- Settings: kept by the local feed in ~/.config/claudess/settings.json ----------------
+  const CHOICES = {
+    layout: ['side', 'top', 'full'],          // applied by the claudess window itself
+    pace: ['fast', 'normal', 'slow'],         // how long each action stays on screen
+    labels: ['full', 'short', 'off'],
+    numbers: ['on', 'off'],
+    sound: ['off', 'on'],
+    theme: ['navy', 'aubergine', 'black'],
+  }
+  const NAMES = {
+    layout: ['Layout', { side: 'Side by side', top: 'Visual on top', full: 'Visual only' }],
+    pace: ['Pace', { fast: 'Fast', normal: 'Normal', slow: 'Slow' }],
+    labels: ['Labels', { full: 'All', short: 'Few', off: 'None' }],
+    numbers: ['Numbers line', { on: 'On', off: 'Off' }],
+    sound: ['Sound', { off: 'Off', on: 'On' }],
+    theme: ['Background', { navy: 'Navy', aubergine: 'Terminal', black: 'Black' }],
+  }
+  const BACKGROUNDS = { navy: '#070912', aubergine: '#300a24', black: '#000000' }
+  const settings = { layout: 'side', pace: 'normal', labels: 'full', numbers: 'on', sound: 'off', theme: 'navy' }
+  const background = () => BACKGROUNDS[settings.theme] || BACKGROUNDS.navy
+  function applySettings(o) {
+    for (const k in CHOICES) if (o && CHOICES[k].includes(o[k])) settings[k] = o[k]
+    document.documentElement.style.background = document.body.style.background = background()
+    renderPanel()
+  }
+  function loadSettings() {
+    if (location.protocol === 'file:') return applySettings({})
+    fetch('/settings').then(r => r.json()).then(applySettings).catch(() => applySettings({}))
+  }
+  function set(key, value) {
+    if (!CHOICES[key] || !CHOICES[key].includes(value)) return
+    settings[key] = value
+    applySettings(settings)
+    if (key === 'sound' && value === 'on') sound('chime')
+    if (location.protocol !== 'file:') fetch('/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(settings) }).catch(() => {})
+  }
+
+  // ---- Sound: a soft tick per action and a chime when the turn ends; off unless turned on ----
+  let audio = null
+  function sound(what, kind) {
+    if (settings.sound !== 'on' || isMini) return
+    try {
+      audio = audio || new (window.AudioContext || window.webkitAudioContext)()
+      const note = (freq, at, len, vol) => {
+        const o = audio.createOscillator(), g = audio.createGain()
+        o.type = 'sine'; o.frequency.value = freq
+        g.gain.setValueAtTime(0, audio.currentTime + at)
+        g.gain.linearRampToValueAtTime(vol, audio.currentTime + at + 0.01)
+        g.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + at + len)
+        o.connect(g); g.connect(audio.destination); o.start(audio.currentTime + at); o.stop(audio.currentTime + at + len + 0.02)
+      }
+      if (what === 'chime') { note(660, 0, 0.5, 0.05); note(990, 0.12, 0.7, 0.04) }
+      else note({ read: 520, edit: 660, run: 392, find: 587, web: 587, agent: 440, other: 440 }[kind] || 520, 0, 0.12, 0.03)
+    } catch (err) { /* no sound on this system: carry on silently */ }
+  }
+
+  // ---- The top bar every design shares: previous, gallery, next, settings --------------------
+  let panel = null
+  function chrome(name) {
+    if (isMini) return
+    const at = Math.max(0, DESIGNS.findIndex(d => d[0] === name)), n = DESIGNS.length
+    const o = { index: at + 1, total: n, title: DESIGNS[at][1], prev: DESIGNS[(at + n - 1) % n][0] + '.html' + location.search, next: DESIGNS[(at + 1) % n][0] + '.html' + location.search }
+    document.title = o.title
+    const css = document.createElement('style')
+    css.textContent = `
+      .st-bar{position:fixed;top:8px;left:10px;display:flex;gap:6px;z-index:5;font:12.5px ui-sans-serif,system-ui,"Ubuntu",sans-serif}
+      .st-bar a,.st-bar button{padding:4px 11px;border-radius:999px;border:1px solid rgba(255,255,255,.14);background:rgba(18,22,34,.8);color:#c9d2ee;text-decoration:none;white-space:nowrap;font:inherit;cursor:pointer}
+      .st-bar a:hover,.st-bar button:hover{border-color:rgba(255,255,255,.45);color:#fff}
+      .st-panel{position:fixed;top:42px;left:10px;z-index:6;box-sizing:border-box;width:min(330px,calc(100vw - 20px));max-height:calc(100vh - 52px);overflow:auto;
+        padding:12px 14px;border-radius:12px;border:1px solid rgba(255,255,255,.16);background:rgba(14,18,30,.96);color:#e8ecf5;font:12.5px ui-sans-serif,system-ui,"Ubuntu",sans-serif;display:none}
+      .st-panel.open{display:block}
+      .st-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:5px 0}
+      .st-row>span{color:#9aa8cc}
+      .st-seg{display:flex;border:1px solid rgba(255,255,255,.16);border-radius:8px;overflow:hidden}
+      .st-seg button{padding:4px 9px;border:0;background:transparent;color:#c9d2ee;font:inherit;cursor:pointer}
+      .st-seg button.on{background:#e8ecf5;color:#070912}
+      .st-note{color:#7f8fb8;font-size:11.5px;margin-top:6px}
+      @media (max-width:299px),(max-height:329px){.st-bar,.st-panel{display:none!important}}`
+    document.head.append(css)
+    const bar = document.createElement('div'); bar.className = 'st-bar'
+    const link = (text, href, title) => { const a = document.createElement('a'); a.textContent = text; a.href = href; a.title = title; return a }
+    const gear = document.createElement('button'); gear.textContent = 'Settings'; gear.title = 'Layout, pace, labels, sound, background'
+    bar.append(link('‹', o.prev, 'Previous design'), link(`${o.index}/${o.total}  ${o.title}`, 'index.html', 'All designs'), link('›', o.next, 'Next design'), gear)
+    panel = document.createElement('div'); panel.className = 'st-panel'
+    document.body.append(bar, panel)
+    gear.onclick = e => { e.stopPropagation(); panel.classList.toggle('open') }
+    panel.onclick = e => e.stopPropagation()
+    addEventListener('click', () => panel.classList.remove('open'))
+    addEventListener('keydown', e => { if (e.key === 'Escape') panel.classList.remove('open') })
+    renderPanel()
+  }
+  function renderPanel() {
+    if (!panel) return
+    panel.textContent = ''
+    for (const key in CHOICES) {
+      const row = document.createElement('div'); row.className = 'st-row'
+      const name = document.createElement('span'); name.textContent = NAMES[key][0]
+      const seg = document.createElement('div'); seg.className = 'st-seg'
+      for (const v of CHOICES[key]) {
+        const b = document.createElement('button'); b.textContent = NAMES[key][1][v]
+        if (settings[key] === v) b.className = 'on'
+        b.onclick = () => set(key, v)
+        seg.append(b)
+      }
+      row.append(name, seg); panel.append(row)
+    }
+    const note = document.createElement('div'); note.className = 'st-note'
+    note.textContent = 'Ctrl+Shift+L also changes the layout, from anywhere in the window.'
+    panel.append(note)
+  }
+
+  // ---- 2. Stage ----------------------------------------------------------------------
+  const G = { W: 0, H: 0, DPR: 1, m: 0, mode: 'full', overflow: new Set() }
+  let canvas, ctx
+  function mount(el) {
+    canvas = el; ctx = el.getContext('2d')
+    const fit = () => {
+      G.DPR = Math.min(2, window.devicePixelRatio || 1)
+      G.W = canvas.width = Math.max(1, Math.round(innerWidth * G.DPR))
+      G.H = canvas.height = Math.max(1, Math.round(innerHeight * G.DPR))
+      const w = innerWidth, h = innerHeight
+      // what fits decides what is shown: nothing is ever pushed off the edge
+      G.mode = w < 300 || h < 330 ? 'tiny' : w < 440 || h < 520 ? 'compact' : 'full'
+      G.m = Math.round((G.mode === 'tiny' ? 6 : 12) * G.DPR)
+      G.overflow.clear()
+    }
+    addEventListener('resize', fit); fit()
+    return ctx
+  }
+  const px = n => n * G.DPR
+  const font = (size, weight = 400) => `${weight} ${Math.round(size * G.DPR)}px ui-sans-serif, system-ui, "Ubuntu", sans-serif`
+
+  // soft lights, shared by the designs (drawn additively: set globalCompositeOperation = 'lighter')
+  const sprites = new Map()
+  function sprite(color) {          // a soft round light in one colour, drawn once and reused
+    let sp = sprites.get(color)
+    if (sp) return sp
+    sp = document.createElement('canvas'); sp.width = sp.height = 64
+    const g = sp.getContext('2d'), grad = g.createRadialGradient(32, 32, 0, 32, 32, 32)
+    grad.addColorStop(0, color); grad.addColorStop(0.25, color + 'aa'); grad.addColorStop(0.6, color + '22'); grad.addColorStop(1, color + '00')
+    g.fillStyle = grad; g.fillRect(0, 0, 64, 64)
+    sprites.set(color, sp)
+    return sp
+  }
+  /** A small soft light. `color` is #rrggbb. */
+  function light(x, y, radius, color, alpha) {
+    ctx.globalAlpha = Math.max(0, Math.min(1, alpha))
+    ctx.drawImage(sprite(color), x - radius, y - radius, radius * 2, radius * 2)
+  }
+  /** A wide glow fading to nothing. `color` is #rrggbb. */
+  function halo(x, y, radius, color, alpha) {
+    const g = ctx.createRadialGradient(x, y, 0, x, y, Math.max(0.1, radius))
+    g.addColorStop(0, color); g.addColorStop(1, color + '00')
+    ctx.globalAlpha = Math.max(0, Math.min(1, alpha)); ctx.fillStyle = g
+    ctx.beginPath(); ctx.arc(x, y, Math.max(0.1, radius), 0, Math.PI * 2); ctx.fill()
+  }
+  function ring(x, y, r, color, alpha, width, dash) {
+    ctx.globalAlpha = Math.max(0, Math.min(1, alpha)); ctx.strokeStyle = color; ctx.lineWidth = width
+    ctx.setLineDash(dash || []); ctx.beginPath(); ctx.arc(x, y, Math.max(0.1, r), 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([])
+  }
+
+  /** Runs a design: each frame it moves the session along, clears the panel to the chosen
+   *  background, calls draw({ now, t, dt }) and records the containment result.
+   *  now: clock time in ms; t: seconds since start, for motion; dt: seconds since last frame. */
+  function run(drawFrame) {
+    let last = performance.now() / 1000
+    const step = () => {
+      tick()
+      const t = performance.now() / 1000, dt = Math.min(0.1, t - last); last = t
+      ctx.setTransform(1, 0, 0, 1, 0, 0)
+      ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1
+      ctx.fillStyle = background(); ctx.fillRect(0, 0, G.W, G.H)
+      try { drawFrame({ now: Date.now(), t, dt }) } catch (err) { console.error(err) }
+      endFrame()
+      requestAnimationFrame(step)
+    }
+    requestAnimationFrame(step)
+  }
+
+  // ---- 3. Containment ------------------------------------------------------------------
+  /** Records a drawn box. With ?check, one that leaves the panel is reported. */
+  function mark(what, x0, y0, x1, y1) {
+    if (!isCheck) return
+    if (x0 < -0.5 || y0 < -0.5 || x1 > G.W + 0.5 || y1 > G.H + 0.5) G.overflow.add(what)
+  }
+  /** Shortens text with … until it fits maxWidth (the font must already be set). */
+  function fit(text, maxWidth) {
+    if (ctx.measureText(text).width <= maxWidth) return text
+    let lo = 0, hi = text.length
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (ctx.measureText(text.slice(0, mid) + '…').width <= maxWidth) lo = mid; else hi = mid - 1 }
+    return lo > 0 ? text.slice(0, lo) + '…' : ''
+  }
+  /** Where a label would go: centred on x, shortened and moved so it stays inside the panel. */
+  function box(text, x, y, o = {}) {
+    ctx.font = font(o.size || 12.5, o.weight || 400)
+    const max = Math.min(o.maxWidth || G.W, G.W - 2 * G.m)
+    const shown = fit(text, max)
+    const w = ctx.measureText(shown).width, h = px((o.size || 12.5) * 1.25)
+    const cx = Math.max(G.m + w / 2, Math.min(G.W - G.m - w / 2, x))
+    const cy = Math.max(G.m + h / 2, Math.min(G.H - G.m - h / 2, y))
+    return { text: shown, x: cx, y: cy, w, h, x0: cx - w / 2, y0: cy - h / 2, x1: cx + w / 2, y1: cy + h / 2 }
+  }
+  function draw(b, color, alpha = 1, o = {}) {
+    if (!b.text) return
+    ctx.font = font(o.size || 12.5, o.weight || 400)
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
+    ctx.globalAlpha = alpha; ctx.fillStyle = color
+    ctx.fillText(b.text, b.x, b.y)
+    mark('text: ' + b.text, b.x0, b.y0, b.x1, b.y1)
+  }
+  const overlaps = (a, b, pad = 2) => a.x0 - pad < b.x1 && a.x1 + pad > b.x0 && a.y0 - pad < b.y1 && a.y1 + pad > b.y0
+
+  function endFrame() {
+    if (!isCheck) return
+    document.documentElement.dataset.overflow = String(G.overflow.size)
+    document.documentElement.dataset.overflowList = [...G.overflow].slice(0, 8).join(' | ')
+    document.documentElement.dataset.mode = G.mode
+  }
+
+  return { DESIGNS, run, sprite, light, halo, ring, settings, set, background, chrome, sound, KINDS, S, G, isDemo, isCheck, isMini, hash, clip, connect, tick, working, agentLine, agentNow, agentTag, agentPlate, contextShare, summary, clock, mount, px, font, mark, fit, box, draw, overlaps, endFrame, on: fn => listeners.push(fn) }
+})()

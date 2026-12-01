@@ -1,0 +1,160 @@
+// Tests of the event feed, run against the made-up sample session.   node --test
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs'), os = require('os'), path = require('path'), http = require('http');
+const { start, projectDir, cleanSettings } = require('../feed/server');
+const sample = require('../samples/sample');
+
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'claudess-test-'));
+
+/** Reads the replayed events: everything the feed sends up to its "_live" marker. */
+function events(feed) {
+  return new Promise((resolve, reject) => {
+    const req = http.get(feed.url + 'events', (res) => {
+      let text = '';
+      res.setEncoding('utf8');
+      res.on('data', (d) => {
+        text += d;
+        if (text.includes('"kind":"_live"')) {
+          req.destroy();
+          resolve(text.split('\n').filter((l) => l.startsWith('data: ')).map((l) => JSON.parse(l.slice(6))));
+        }
+      });
+    });
+    req.on('error', (err) => { if (err.code !== 'ECONNRESET') reject(err); });
+  });
+}
+function request(feed, method, url, body) {
+  return new Promise((resolve, reject) => {
+    const req = http.request(feed.url.replace(/\/$/, '') + url, { method, headers: body ? { 'Content-Type': 'application/json' } : {} }, (res) => {
+      let text = '';
+      res.setEncoding('utf8');
+      res.on('data', (d) => { text += d; });
+      res.on('end', () => resolve({ status: res.statusCode, type: res.headers['content-type'], text }));
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+test('the sample session is replayed in full', async (t) => {
+  const dir = tmp();
+  sample.build(dir);
+  const feed = await start({ root: dir, port: 0, settingsFile: path.join(dir, 'settings.json') });
+  t.after(() => feed.close().then(() => fs.rmSync(dir, { recursive: true, force: true })));
+
+  const evs = await events(feed);
+  const main = evs.filter((e) => !e.agent);
+  assert.equal(main.filter((e) => e.kind === 'prompt').length, 2, 'two requests');
+  assert.equal(main.filter((e) => e.kind === 'done').length, 2, 'two finished turns');
+  assert.equal(main.filter((e) => e.kind === 'tool').length, 14, 'fourteen main actions');
+  assert.equal(main.filter((e) => e.kind === 'tool_done' && e.error).length, 1, 'one failed main action');
+  assert.ok(main.some((e) => e.kind === 'usage' && e.ctx > 0 && e.model === 'claude-sample'), 'context use is reported');
+  assert.equal(evs.find((e) => e.kind === 'source').detail, 'sample-session.jsonl');
+  const read = main.find((e) => e.kind === 'tool' && e.name === 'Read');
+  assert.equal(read.file, 'app/importer/reader.ts', 'a file action carries its file');
+});
+
+test('each sub-agent is linked to the step that launched it, and ended', async (t) => {
+  const dir = tmp();
+  sample.build(dir);
+  const feed = await start({ root: dir, port: 0, settingsFile: path.join(dir, 'settings.json') });
+  t.after(() => feed.close().then(() => fs.rmSync(dir, { recursive: true, force: true })));
+
+  const evs = await events(feed);
+  const starts = evs.filter((e) => e.kind === 'agent_start');
+  assert.deepEqual(starts.map((e) => [e.agent, e.parent, e.label]).sort(), [
+    ['helperA', 'tA', 'Survey the importer'],
+    ['helperB', 'tB', 'Profile the slow path'],
+  ]);
+  const launches = evs.filter((e) => e.kind === 'tool' && e.name === 'Agent' && !e.agent).map((e) => e.id).sort();
+  assert.deepEqual(launches, ['tA', 'tB'], 'the launch steps are in the main session');
+
+  const a = evs.filter((e) => e.agent === 'helperA'), b = evs.filter((e) => e.agent === 'helperB');
+  assert.equal(a.filter((e) => e.kind === 'tool').length, 14);
+  assert.equal(a.filter((e) => e.kind === 'tool_done' && e.error).length, 1, 'its one failed step is reported');
+  assert.equal(b.filter((e) => e.kind === 'tool').length, 6);
+  assert.equal(a.filter((e) => e.kind === 'agent_done').length, 1);
+  assert.equal(b.filter((e) => e.kind === 'agent_done').length, 1);
+  assert.ok(!evs.some((e) => e.agent && (e.kind === 'prompt' || e.kind === 'done')), 'a sub-agent never opens or closes a main turn');
+  for (const list of [a, b]) assert.equal(list[0].kind, 'agent_start', 'agent_start comes before its steps');
+});
+
+test('a sub-agent that is still working is not ended', async (t) => {
+  const dir = tmp();
+  const p = sample.build(dir);
+  const note = p.B.replace(/\.jsonl$/, '.meta.json');
+  fs.writeFileSync(note, JSON.stringify({ ...JSON.parse(fs.readFileSync(note, 'utf8')), finished: false }));
+  const feed = await start({ root: dir, port: 0, settingsFile: path.join(dir, 'settings.json') });
+  t.after(() => feed.close().then(() => fs.rmSync(dir, { recursive: true, force: true })));
+
+  const evs = await events(feed);
+  assert.equal(evs.filter((e) => e.kind === 'agent_done' && e.agent === 'helperB').length, 0);
+  assert.equal(evs.filter((e) => e.kind === 'agent_done' && e.agent === 'helperA').length, 1);
+});
+
+test('new lines are picked up while the feed runs', async (t) => {
+  const dir = tmp();
+  const p = sample.build(dir);
+  const feed = await start({ root: dir, port: 0, settingsFile: path.join(dir, 'settings.json') });
+  t.after(() => feed.close().then(() => fs.rmSync(dir, { recursive: true, force: true })));
+
+  const before = (await events(feed)).filter((e) => e.kind === 'prompt').length;
+  fs.appendFileSync(p.main, JSON.stringify({ type: 'user', timestamp: new Date().toISOString(), message: { content: 'One more thing' } }) + '\n');
+  await new Promise((r) => setTimeout(r, 600));
+  const after = (await events(feed)).filter((e) => e.kind === 'prompt');
+  assert.equal(after.length, before + 1);
+  assert.equal(after[after.length - 1].detail, 'One more thing');
+});
+
+test('the hook endpoint accepts Claude Code hooks and plain events', async (t) => {
+  const dir = tmp();
+  const feed = await start({ root: dir, port: 0, settingsFile: path.join(dir, 'settings.json') });
+  t.after(() => feed.close().then(() => fs.rmSync(dir, { recursive: true, force: true })));
+
+  assert.equal((await request(feed, 'POST', '/hook', JSON.stringify({ hook_event_name: 'PreToolUse', tool_use_id: 'h1', tool_name: 'Read', tool_input: { file_path: 'a.txt' } }))).status, 204);
+  assert.equal((await request(feed, 'POST', '/hook', JSON.stringify({ kind: 'tool', id: 'x1', name: 'Bash', detail: 'make' }))).status, 204);
+  assert.equal((await request(feed, 'POST', '/hook', 'not json')).status, 204, 'bad input is ignored, not an error');
+  const evs = await events(feed);
+  assert.deepEqual(evs.filter((e) => e.kind === 'tool').map((e) => [e.id, e.name, e.file || e.detail]), [['h1', 'Read', 'a.txt'], ['x1', 'Bash', 'make']]);
+});
+
+test('only the pages are served, and nothing outside their folder', async (t) => {
+  const dir = tmp();
+  const feed = await start({ root: dir, port: 0, settingsFile: path.join(dir, 'settings.json') });
+  t.after(() => feed.close().then(() => fs.rmSync(dir, { recursive: true, force: true })));
+
+  const home = await request(feed, 'GET', '/');
+  assert.equal(home.status, 200);
+  assert.match(home.type, /text\/html/);
+  assert.equal((await request(feed, 'GET', '/nebula.html')).status, 200);
+  assert.equal((await request(feed, 'GET', '/stage.js')).status, 200);
+  for (const url of ['/../feed/server.js', '/..%2Ffeed%2Fserver.js', '/server.js', '/../package.json', '/package.json', '/nope.html', '/%2e%2e/README.md'])
+    assert.equal((await request(feed, 'GET', url)).status, 404, url);
+  assert.equal((await request(feed, 'DELETE', '/nebula.html')).status, 405);
+});
+
+test('settings keep only known names and values', async (t) => {
+  const dir = tmp(), file = path.join(dir, 'conf', 'settings.json');
+  const feed = await start({ root: dir, port: 0, settingsFile: file });
+  t.after(() => feed.close().then(() => fs.rmSync(dir, { recursive: true, force: true })));
+
+  assert.deepEqual(JSON.parse((await request(feed, 'GET', '/settings')).text), {}, 'no file yet');
+  await request(feed, 'POST', '/settings', JSON.stringify({ pace: 'slow', theme: 'black', layout: 'sideways', evil: '../../x', sound: 1 }));
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { pace: 'slow', theme: 'black' });
+  assert.deepEqual(JSON.parse((await request(feed, 'GET', '/settings')).text), { pace: 'slow', theme: 'black' });
+  assert.deepEqual(cleanSettings(null), {});
+});
+
+test('the feed listens on this computer only', async (t) => {
+  const dir = tmp();
+  const feed = await start({ root: dir, port: 0, settingsFile: path.join(dir, 'settings.json') });
+  t.after(() => feed.close().then(() => fs.rmSync(dir, { recursive: true, force: true })));
+  assert.match(feed.url, /^http:\/\/127\.0\.0\.1:\d+\/$/);
+});
+
+test('a working folder maps to its Claude Code log folder', () => {
+  assert.equal(projectDir('/home/me/my app', '/logs'), path.join('/logs', '-home-me-my-app'));
+  assert.equal(projectDir('C:\\Users\\me\\work', '/logs'), path.join('/logs', 'C--Users-me-work'));
+});

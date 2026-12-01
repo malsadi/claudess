@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Constellation</title>
+<style>html,body{margin:0;height:100%;background:#070912;overflow:hidden}canvas{display:block;width:100vw;height:100vh}</style>
+</head><body><canvas id="view"></canvas>
+<script src="stage.js"></script>
+<script>
+// Constellation. Each turn draws its own constellation, a star chart of what Claude did.
+//   star          one action. Colour = kind of work, size and glow = how long it really took,
+//                 a red star with a cross = it failed, a pulsing star = still running
+//   line          joins the stars in the order the actions happened
+//   centre        the open turn (or the last one), drawn live, star by star
+//   the sky       older turns, each one smaller, dimmer and further out than the one after it
+//   light on line the active action: light runs along the newest line into its star
+//   glow          behind the centre: its size is how full Claude's context is
+//   side chart    a helper (sub-agent) draws a small chart of its own beside the sky: one star per step it
+//                 takes (colour = kind of step, newest star brightest, a flare on each new step, a red
+//                 cross = that step failed), and the whole chart grows with its step count
+//   name          "Turn 7 · 12 actions · 1:24": the turn number, its actions and its real time
+const { KINDS, S, G, px, font, mark, box, draw, overlaps, light, halo, ring, hash } = Stage
+const ctx = Stage.mount(document.getElementById('view'))
+Stage.chrome('galaxy')
+Stage.connect()
+
+const RED = '#ff5a5a', TAU = Math.PI * 2, GOLDEN = 2.39996
+const ease = (a, b, k) => a + (b - a) * Math.min(1, k)
+
+// The shape of a turn: a wandering chain of points, the same every time for the same turn.
+// It is grown one point per action and never moves the points already placed.
+function shape(turn, n) {
+  const p = turn.pts || (turn.pts = [{ x: 0, y: 0, a: hash('s' + turn.n) * TAU }])
+  while (p.length < n) {
+    const i = p.length, q = p[i - 1]
+    let a = q.a + (hash(turn.n + ':' + i) - 0.5) * 2.5
+    const d = Math.hypot(q.x, q.y), home = Math.atan2(-q.y, -q.x)      // gently pull back so a long turn stays compact
+    const w = Math.min(0.75, d / (1.6 + Math.sqrt(i) * 1.7))
+    a += Math.atan2(Math.sin(home - a), Math.cos(home - a)) * w
+    const len = 0.7 + 0.6 * hash(turn.n + 'l' + i)
+    p.push({ x: q.x + Math.cos(a) * len, y: q.y + Math.sin(a) * len, a })
+  }
+  return p
+}
+
+// Where each visible star of a turn sits on screen, fitted into a box and eased when it changes.
+function place(turn, n, bx, by, bw, bh, dt, snap) {
+  const p = shape(turn, Math.max(2, n))
+  const key = G.W + 'x' + G.H; if (turn.fitKey !== key) { turn.fitKey = key; snap = true }   // a resized panel never glides from the old size
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9
+  for (let i = 0; i < n; i++) { x0 = Math.min(x0, p[i].x); y0 = Math.min(y0, p[i].y); x1 = Math.max(x1, p[i].x); y1 = Math.max(y1, p[i].y) }
+  const sc = Math.min(bw / Math.max(0.5, x1 - x0), bh / Math.max(0.5, y1 - y0), Math.min(bw, bh) * 0.34)
+  const want = { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, sc, bx, by }
+  const f = turn.fit && !snap ? turn.fit : (turn.fit = Object.assign({}, want))
+  const k = dt * 3
+  for (const key in want) f[key] = ease(f[key], want[key], k)
+  return n ? p.slice(0, n).map(q => ({ x: f.bx + (q.x - f.cx) * f.sc, y: f.by + (q.y - f.cy) * f.sc })) : []
+}
+
+Stage.run(({ now, t, dt }) => {
+  const { W, H, m, mode } = G
+  const item = S.active && S.active.item
+  const open = Stage.working()
+  const thinking = open && !item
+  const compactSky = mode !== 'full'
+
+  // ---- layout: the sky is everything between the bar and the caption ----------------------
+  const capH = px(mode === 'tiny' ? 20 : 30)
+  const top = m + (mode === 'tiny' ? 0 : px(30)), bottom = H - m - capH
+  const aw = W - 2 * m, ah = Math.max(10, bottom - top)
+  const cx = W / 2, cy = top + ah / 2
+  const turns = S.turns, focus = turns[turns.length - 1]
+  const share = Stage.contextShare().share
+  const color = item ? (item.error ? RED : (KINDS[item.kind] || KINDS.other).color) : thinking ? '#b98cff' : '#7f8fb8'
+
+  // the turn that holds the action on screen shows its active star
+  const itemTurn = item && (turns.find(tn => tn.actions.includes(item)) || null)
+
+  // ---- context glow behind the centre ------------------------------------------------------
+  ctx.globalCompositeOperation = 'lighter'
+  halo(cx, cy, Math.min(aw, ah) * (0.28 + 0.4 * Math.sqrt(share)), '#5b6fd6', 0.07 + 0.05 * Math.sin(t * 0.8))
+
+  const taken = []                        // labels already placed, so none overlaps another
+  taken.push({ x0: m, x1: W - m, y0: H - m - capH, y1: H })      // the caption's line is kept clear
+  const tipOf = []                        // the star to name for the active action
+  const shown = []                        // [turn, rank]
+  if (focus) shown.push([focus, 0])
+  const maxOld = mode === 'full' ? 14 : mode === 'compact' ? 7 : 3
+  for (let r = 1; r <= maxOld && turns.length - 1 - r >= 0; r++) shown.push([turns[turns.length - 1 - r], r])
+
+  // ---- boxes: the live chart first and large, then each older chart in the first free spot ----
+  const pad = px(16), boxes = new Map(), placed = []
+  const lw0 = compactSky ? 0.76 : 0.66, lh0 = compactSky ? 0.56 : 0.58
+  if (focus) {
+    const f = { x: cx, y: cy + (mode === 'tiny' ? 0 : ah * 0.02), w: aw * lw0, h: ah * lh0 }
+    boxes.set(focus, f); placed.push(f)
+  }
+  const free = (b) => placed.every(p => Math.abs(b.x - p.x) > (b.w + p.w) / 2 + px(6) || Math.abs(b.y - p.y) > (b.h + p.h) / 2 + px(6))
+  // helpers get their places right after the live chart, so that no older chart sits under one
+  const helpers = [...S.agents.values()], hboxes = new Map(), CAP = 24
+  helpers.forEach((g, k) => {
+    let size = Math.min(aw, ah) * (mode === 'full' ? 0.27 : 0.32), got = null
+    for (let shrink = 0; shrink < 7 && !got; shrink++, size *= 0.82) {
+      const bw = size * (aw > ah ? 1.3 : 1), bh = size
+      for (let tries = 0; tries < 36 && !got; tries++) {
+        const a = 2.2 + k * 2.1 + tries * 0.55, f = 0.97 - Math.floor(tries / 12) * 0.2
+        const b = { w: bw, h: bh, x: cx + Math.cos(a) * (aw / 2 - bw / 2) * f, y: cy + Math.sin(a) * (ah / 2 - bh / 2) * f }
+        b.x = Math.max(m + bw / 2 + pad, Math.min(W - m - bw / 2 - pad, b.x)); b.y = Math.max(top + bh / 2 + pad, Math.min(bottom - bh / 2 - pad, b.y))
+        if (free(b)) got = b
+      }
+    }
+    if (got) { hboxes.set(g, got); placed.push(got) }
+  })
+  for (const [turn, rank] of shown) {
+    if (rank === 0) continue
+    const k = rank - 1
+    let size = Math.min(aw, ah) * (aw > ah * 1.8 ? 0.42 : 0.31 - 0.12 * (1 - Math.exp(-k / 5))) * (compactSky ? 0.9 : 1), got = null
+    for (let shrink = 0; shrink < 4 && !got; shrink++, size *= 0.82) {
+      const bw = size * (aw > ah ? 1.35 : 1), bh = size * (ah > aw ? 1.25 : 1)
+      for (let tries = 0; tries < 36 && !got; tries++) {
+        const a = -0.5 + k * GOLDEN + tries * 0.7, f = 0.95 - Math.floor(tries / 9) * 0.17
+        const b = { w: bw, h: bh, x: cx + Math.cos(a) * (aw / 2 - bw / 2) * f, y: cy + Math.sin(a) * (ah / 2 - bh / 2) * f }
+        b.x = Math.max(m + bw / 2 + pad, Math.min(W - m - bw / 2 - pad, b.x)); b.y = Math.max(top + bh / 2 + pad, Math.min(bottom - bh / 2 - pad, b.y))
+        if (free(b)) got = b
+      }
+    }
+    if (got) { boxes.set(turn, got); placed.push(got) }
+  }
+  for (let i = shown.length - 1; i >= 0; i--) if (!boxes.has(shown[i][0])) shown.splice(i, 1)
+
+  // draw oldest first so the newest lines land on top
+  for (const [turn, rank] of shown.slice().reverse()) {
+    let n = turn.actions.length
+    // the live turn only shows the actions up to the one on screen: it is drawn star by star
+    if (turn === focus && open && itemTurn === turn) n = turn.actions.indexOf(item) + 1
+    else if (turn === focus && open && !item && S.queue.length) n = Math.max(0, n - S.queue.length)
+    const acts = turn.actions.slice(0, n)
+    const B0 = boxes.get(turn), bw = B0.w, bh = B0.h, bx = B0.x, by = B0.y
+    const pts = place(turn, acts.length, bx, by, Math.max(px(20), bw - 2 * pad), Math.max(px(20), bh - 2 * pad), dt, false)
+
+    const age = Math.exp(-(rank - 1) / 6)
+    const dim = rank === 0 ? (open ? 1 : 0.9 + 0.1 * Math.sin(t * 0.9)) : 0.14 + 0.5 * age
+    const sz = rank === 0 ? 1 : 0.55 + 0.35 * age
+
+    // lines in the order the actions happened
+    ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round'
+    for (let i = 1; i < pts.length; i++) {
+      const a = acts[i], born = a.born || (a.born = now)
+      const grow = rank === 0 ? Math.min(1, (now - born) / 700) : 1
+      const q = pts[i - 1], p = pts[i]
+      ctx.globalAlpha = dim * 0.5 * (a.error ? 0.7 : 1); ctx.strokeStyle = '#b9c6ee'; ctx.lineWidth = px(rank === 0 ? 1.1 : 0.8)
+      ctx.beginPath(); ctx.moveTo(q.x, q.y); ctx.lineTo(q.x + (p.x - q.x) * grow, q.y + (p.y - q.y) * grow); ctx.stroke()
+    }
+    // stars: colour by kind, size by real duration
+    pts.forEach((p, i) => {
+      const a = acts[i], born = a.born || (a.born = now)
+      const grow = rank === 0 ? Math.min(1, (now - born) / 700) : 1
+      const dur = (a.end || now) - a.start
+      const r = (px(2.2) + px(6.5) * Math.min(1, Math.log10(1 + dur / 100) / 3.6)) * sz * (0.3 + 0.7 * grow)
+      const col = a.error ? RED : (KINDS[a.kind] || KINDS.other).color
+      const run = !a.end, pulse = run ? 0.65 + 0.35 * Math.sin(t * 6 + i) : 1
+      const isActive = item === a
+      halo(p.x, p.y, r * 4.2, col, dim * 0.28 * pulse * (isActive ? 1.8 : 1))
+      light(p.x, p.y, r * 2.4, col, dim * pulse)
+      light(p.x, p.y, r * 0.95, '#ffffff', dim * 0.95)
+      if (a.error) {                     // a failed star carries a cross
+        const c = r * 1.9
+        ctx.globalAlpha = dim; ctx.strokeStyle = RED; ctx.lineWidth = px(1.1)
+        ctx.beginPath(); ctx.moveTo(p.x - c, p.y - c); ctx.lineTo(p.x + c, p.y + c); ctx.moveTo(p.x + c, p.y - c); ctx.lineTo(p.x - c, p.y + c); ctx.stroke()
+      }
+      if (run && a.kind !== 'you') ring(p.x, p.y, r * (2.2 + ((t * 1.2 + i) % 1) * 3), col, dim * 0.5 * (1 - ((t * 1.2 + i) % 1)), px(1))
+      if (isActive) tipOf.push({ p, r, col, a, i, prev: pts[i - 1] })
+      mark('star', p.x - r * 2, p.y - r * 2, p.x + r * 2, p.y + r * 2)
+    })
+
+    // the active action: light travels along the newest line into its star
+    const act = tipOf.find(o => itemTurn === turn && o.a === item)
+    if (rank === 0 && open && act && act.prev) {
+      const { p, prev } = act
+      for (let j = 0; j < 4; j++) {
+        const f = ((t * 0.9 - j * 0.07) % 1 + 1) % 1
+        light(prev.x + (p.x - prev.x) * f, prev.y + (p.y - prev.y) * f, px(8 - j * 1.5), act.col, 0.95 - j * 0.2)
+      }
+    }
+    // thinking: the next star is not there yet; a dim dashed line reaches for it
+    if (rank === 0 && thinking && pts.length) {
+      const q = pts[pts.length - 1], pa = shape(turn, pts.length + 1)[pts.length], pb = shape(turn, pts.length + 1)[pts.length - 1]
+      const ang = Math.atan2(pa.y - pb.y, pa.x - pb.x), reach = Math.min(bw, bh) * 0.16 * (0.5 + 0.5 * Math.sin(t * 2.2) ** 2)
+      const ex = q.x + Math.cos(ang) * reach, ey = q.y + Math.sin(ang) * reach
+      ctx.globalAlpha = 0.45; ctx.strokeStyle = color; ctx.lineWidth = px(1); ctx.setLineDash([px(2), px(4)])
+      ctx.beginPath(); ctx.moveTo(q.x, q.y); ctx.lineTo(ex, ey); ctx.stroke(); ctx.setLineDash([])
+      light(ex, ey, px(6), color, 0.5 + 0.4 * Math.sin(t * 5) ** 2)
+    }
+    if (rank === 0 && !pts.length && open) light(cx, cy, px(10), color, 0.5 + 0.4 * Math.sin(t * 4) ** 2)   // a turn just begun
+
+    // the chart name, in full labels mode only
+    turn._label = { pts, bx, by, bw, bh, dim, rank }
+  }
+
+  // ---- helpers: a small chart each; one star per step, newest brightest, red cross on a failed step ----
+  const hd = []                           // what was drawn, for the labels
+  for (const g of helpers) {
+    const B = hboxes.get(g); if (!B) continue
+    if (g.gk == null) { g.gk = []; g.gf = []; g.gid = []; g.gb = []; g.gq = 0; g.gfp = 0; g.tn = { n: 'h' + g.id }; g.gp = { x: B.x, y: B.y } }
+    for (let s = g.gq + 1; s <= g.steps; s++) {       // each new step becomes a star; the newest takes the colour of the step now running
+      const j = (s - 1) % CAP, last = s === g.steps
+      g.gk[j] = last && g.cur ? g.cur.kind : 'other'; g.gid[j] = last && g.cur ? g.cur.id : null; g.gf[j] = false; g.gb[j] = now
+    }
+    g.gq = g.steps
+    g.gfp = g.failPulse
+    g.trail.slice(-CAP).forEach((st, i, tr) => {         // each star is one real step: its own kind, and red if that step failed
+      const j = (g.steps - (tr.length - i)) % CAP
+      if (j >= 0) { g.gk[j] = st.kind; g.gf[j] = st.error }
+    })
+    const key = G.W + 'x' + G.H; if (g.gkey !== key) { g.gkey = key; g.gp.x = B.x; g.gp.y = B.y }
+    g.gp.x = ease(g.gp.x, B.x, dt * 4); g.gp.y = ease(g.gp.y, B.y, dt * 4)
+    const out = g.end ? Math.max(0, 1 - (now - g.end) / 800) : Math.min(1, (now - g.start) / 800)
+    const pulse = Math.max(0, 1 - (now - g.pulse) / 900), bad = Math.max(0, 1 - (now - g.failPulse) / 1400)
+    const col = g.cur ? KINDS[g.cur.kind].color : KINDS.agent.color
+    const n = Math.min(g.steps, CAP), grow = 0.5 + 0.5 * Math.min(1, Math.log2(1 + g.steps) / Math.log2(1 + CAP))   // log scale: 3 and 60 steps both read
+    const pad2 = px(10), bw = Math.max(px(16), B.w * grow - 2 * pad2), bh = Math.max(px(16), B.h * grow - 2 * pad2)
+    const hx = g.gp.x, hy = g.gp.y
+    // thread to the live chart; light runs along it while a step is on
+    const fb = boxes.get(focus)
+    if (fb) {
+      const dx = fb.x - hx, dy = fb.y - hy, sc = Math.min(fb.w / 2 / (Math.abs(dx) || 1e-6), fb.h / 2 / (Math.abs(dy) || 1e-6))
+      if (sc < 1) {
+        const ex = fb.x - dx * sc, ey = fb.y - dy * sc
+        ctx.globalCompositeOperation = 'lighter'
+        ctx.globalAlpha = 0.18 * out; ctx.strokeStyle = KINDS.agent.color; ctx.lineWidth = px(1); ctx.setLineDash([px(2), px(5)])
+        ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(ex, ey); ctx.stroke(); ctx.setLineDash([])
+        if (!g.end && g.cur) for (let q = 0; q < 2; q++) { const f = (t * 0.5 + q * 0.5) % 1; light(hx + (ex - hx) * f, hy + (ey - hy) * f, px(3), col, Math.sin(f * Math.PI) * 0.7 * out) }
+      }
+    }
+    ctx.globalCompositeOperation = 'lighter'
+    if (!n) { light(hx, hy, px(7), KINDS.agent.color, (0.4 + 0.4 * Math.sin(t * 4) ** 2) * out); hd.push({ g, x0: hx - px(8), x1: hx + px(8), y0: hy - px(8), y1: hy + px(8), out }); mark('helper ' + g.label, hx - px(8), hy - px(8), hx + px(8), hy + px(8)); continue }
+    const pts = place(g.tn, n, hx, hy, bw, bh, dt, false)
+    ctx.lineCap = 'round'
+    for (let i = 1; i < n; i++) {
+      ctx.globalAlpha = 0.55 * out; ctx.strokeStyle = "#b9c6ee"; ctx.lineWidth = px(1)
+      ctx.beginPath(); ctx.moveTo(pts[i - 1].x, pts[i - 1].y); ctx.lineTo(pts[i].x, pts[i].y); ctx.stroke()
+    }
+    const newest = (g.steps - 1) % CAP
+    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9
+    pts.forEach((p, i) => {
+      const isNew = i === newest, born = Math.min(1, (now - (g.gb[i] || 0)) / 500)
+      const c = g.gf[i] ? RED : (g.gk[i] === 'other' && !isNew ? '#9fb0e0' : (KINDS[g.gk[i]] || KINDS.other).color)
+      const r = px(isNew ? 4.6 : 3.2) * (0.3 + 0.7 * born) * (1 + (isNew ? 0.9 * pulse : 0))
+      halo(p.x, p.y, r * (isNew ? 4.5 : 3.2), c, (isNew ? 0.34 : 0.2) * out)
+      light(p.x, p.y, r * 2.2, c, (isNew ? 1 : 0.7) * out)
+      light(p.x, p.y, r * 0.9, '#ffffff', (isNew ? 0.95 : 0.6) * out)
+      if (g.gf[i]) {
+        const k = r * 1.9
+        ctx.globalAlpha = 0.9 * out; ctx.strokeStyle = RED; ctx.lineWidth = px(1)
+        ctx.beginPath(); ctx.moveTo(p.x - k, p.y - k); ctx.lineTo(p.x + k, p.y + k); ctx.moveTo(p.x + k, p.y - k); ctx.lineTo(p.x - k, p.y + k); ctx.stroke()
+      }
+      if (isNew && !g.end && g.cur) ring(p.x, p.y, r * (2 + ((t * 1.2) % 1) * 3), col, 0.5 * (1 - ((t * 1.2) % 1)) * out, px(1))   // the step still running
+      if (isNew && pulse > 0) ring(p.x, p.y, r * (2 + (1 - pulse) * 4), col, pulse * 0.8 * out, px(1.4))                          // a new step
+      if (isNew && bad > 0) ring(p.x, p.y, r * (2.4 + (1 - bad) * 3), RED, bad * out, px(1.8))                                     // a failure
+      x0 = Math.min(x0, p.x - r * 2.2); y0 = Math.min(y0, p.y - r * 2.2); x1 = Math.max(x1, p.x + r * 2.2); y1 = Math.max(y1, p.y + r * 2.2)
+      mark('helper star', p.x - r * 2.2, p.y - r * 2.2, p.x + r * 2.2, p.y + r * 2.2)
+    })
+    hd.push({ g, x0, y0, x1, y1, out })
+  }
+
+  // ---- words: chart names, the active star's name, the caption --------------------------------
+  ctx.globalCompositeOperation = 'source-over'
+  const labels = Stage.settings.labels
+  const stars = []
+  for (const [turn] of shown) for (const p of turn._label.pts) stars.push({ x0: p.x - px(5), y0: p.y - px(5), x1: p.x + px(5), y1: p.y + px(5) })
+  for (const h of hd) stars.push(h)
+  // helpers are labelled first: name and step count, and in full mode what it is doing now
+  if (mode !== 'tiny' && labels !== 'off') for (const h of hd) {
+    if (h.out < 0.5) continue
+    const brief = mode !== 'full' || labels === 'short'
+    const o = { size: 11.5, maxWidth: Math.min(px(brief ? 150 : 260), W * (brief ? 0.5 : 0.55)) }
+    const hx = (h.x0 + h.x1) / 2, first = (h.y0 + h.y1) / 2 < cy ? -1 : 1
+    let ok = false
+    for (const side of [first, -first]) {
+      const y1 = side < 0 ? h.y0 - px(10) - (brief ? 0 : px(15)) : h.y1 + px(10)
+      const lb = box(Stage.agentTag(h.g, { ...o, weight: 600 }), hx, y1, { ...o, weight: 600 })
+      const nb = brief ? null : box(Stage.agentNow(h.g), hx, y1 + px(15), o)
+      if (taken.some(k => overlaps(k, lb) || (nb && overlaps(k, nb))) || stars.some(k => k !== h && (overlaps(k, lb, 0) || (nb && overlaps(k, nb, 0))))) continue
+      taken.push(lb); draw(lb, KINDS.agent.color, 0.95, { ...o, weight: 600 })
+      if (nb) { taken.push(nb); draw(nb, h.g.cur ? KINDS[h.g.cur.kind].color : '#a9b4d6', 0.95, o) }
+      ok = true; break
+    }
+    if (!ok) Stage.agentPlate(h.g, hx, (h.y0 + h.y1) / 2, (h.y1 - h.y0) / 2, taken)       // no clear spot: at least its step count
+  }
+  const names = shown.filter(([, r]) => labels === 'full' ? (r === 0 || (mode === 'full' && r <= 6)) : labels === 'short' ? r === 0 : false)
+  for (const [turn, rank] of names) {
+    const L = turn._label
+    if (!L.pts.length) continue
+    const s = Stage.summary(turn)
+    const text = `Turn ${turn.n} · ${s.count} action${s.count === 1 ? '' : 's'} · ${Stage.clock(s.ms)}`
+    const o = { size: rank === 0 ? 12.5 : 10.5, weight: rank === 0 ? 600 : 400, maxWidth: Math.max(px(150), L.bw) }
+    let ys = L.pts.map(p => p.y), xs = L.pts.map(p => p.x)
+    const y0 = Math.min(...ys), y1 = Math.max(...ys), xm = (Math.min(...xs) + Math.max(...xs)) / 2
+    for (const side of [-1, 1]) {
+      const b = box(text, xm, side < 0 ? y0 - px(14) : y1 + px(14), o)
+      if (taken.some(k => overlaps(k, b)) || stars.some(k => overlaps(k, b, 0))) continue
+      taken.push(b); draw(b, rank === 0 ? '#dfe6ff' : '#9fb0e0', rank === 0 ? 0.9 : 0.35 + L.dim * 0.6, o); break
+    }
+  }
+  // the name of the active action sits beside its star
+  if (item && labels !== 'off' && tipOf.length) {
+    const o = tipOf[0]
+    const txt = `${KINDS[o.a.kind].verb} ${o.a.label}`
+    const so = { size: 12.5, weight: 600, maxWidth: Math.min(px(220), W * 0.5) }
+    for (const dy of [-1, 1, -2.2, 2.2]) {
+      const b = box(txt, o.p.x, o.p.y + dy * (o.r * 2 + px(13)), so)
+      if (taken.some(k => overlaps(k, b)) || Math.abs(b.y - (o.p.y + dy * (o.r * 2 + px(13)))) > 1) continue
+      taken.push(b); draw(b, o.col, 1, so); break
+    }
+  }
+
+  // caption: what is happening now
+  const busy = helpers.filter(g => !g.end)
+  const caption = item ? (item.kind === 'you' ? item.label : `${KINDS[item.kind].verb} ${item.label}`) : thinking ? 'Thinking' : busy.length ? `Waiting on ${busy.length} helper${busy.length === 1 ? '' : 's'}` : 'Idle'
+  const co = { size: mode === 'tiny' ? 12.5 : 16, weight: 600, maxWidth: W - 2 * m }
+  draw(box(caption, cx, H - m - capH * 0.5, co), !item && !thinking && busy.length ? KINDS.agent.color : color, 1, co)
+  if (mode === 'full' && Stage.settings.numbers === 'on' && (S.ctx || busy.length)) {
+    const so = { size: 11 }, hs = busy.length ? `${busy.length} helper${busy.length === 1 ? '' : 's'}, ${busy.reduce((n, g) => n + g.steps, 0)} steps` : ''
+    draw(box([S.ctx ? `context ${Math.round(share * 100)}%${busy.length ? '' : '  ·  the glow behind the chart'}` : '', hs].filter(Boolean).join('  ·  '), W - m, m + px(8), so), '#8ea0d0', 0.6, so)
+  }
+})
+</script></body></html>

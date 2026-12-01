@@ -1,0 +1,446 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aquarium</title>
+<style>html,body{margin:0;height:100%;background:#070912;overflow:hidden}canvas{display:block;width:100vw;height:100vh}</style>
+</head><body><canvas id="view"></canvas>
+<script src="stage.js"></script>
+<script>
+// Aquarium. The session as a calm tank. Every part is a reading of the real session:
+//   fish          one per file; its size grows with how often it was touched (reads + edits),
+//                 its colour leans blue with reads and orange with edits
+//   schools       files of the same real folder swim together
+//   the front     the file being worked on swims to the centre, glows, and a stream of
+//                 bubbles (edit, rising) or light (read, sinking) joins it to the surface = Claude
+//   red + sinking a failed action: its fish flashes red and sinks until the work succeeds
+//   light shafts  commands, searches and fetches have no file: a shaft and ripples at the
+//                 surface for as long as they really run (with their running time)
+//   jellyfish     sub-agents at work: a bigger bell with each step, in the colour of the step it is on
+//   suspended specks  how full the context is (more context, more specks in the water)
+//   gauge         the right edge is the context limit; the bar is the share in use
+//   pearls        one on the sand per finished turn, bigger with more actions
+const { KINDS, S, G, px, font, mark, box, draw, overlaps, light, halo, ring, hash } = Stage
+const ctx = Stage.mount(document.getElementById('view'))
+Stage.chrome('aquarium')
+Stage.connect()
+
+const TAU = Math.PI * 2
+const BLUE = [90, 162, 255], ORANGE = [255, 166, 77], DEEP = [14, 44, 90], RED = [255, 90, 90]
+const hashN = i => { const n = Math.sin(i * 127.1 + 311.7) * 43758.5453; return n - Math.floor(n) }
+const mix = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k]
+const css = (c, a = 1) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`
+const hex = c => '#' + [0, 1, 2].map(i => Math.max(0, Math.min(255, Math.round(c[i]))).toString(16).padStart(2, '0')).join('')
+const ease = (v, to, dt, k) => v + (to - v) * (1 - Math.exp(-dt * k))
+const dirOf = p => { const s = String(p).replace(/\\/g, '/'); const i = s.lastIndexOf('/'); return i > 0 ? s.slice(0, i) : '.' }
+
+const fish = new Map()        // file path -> swimming state (position, velocity, tail phase)
+let energy = 0
+
+/** One fish drawn along +x at the origin: a body whose spine is a travelling wave, so the
+ *  tail beats more than the head, plus tail fin, dorsal fin, side fin and an eye. */
+function drawFish(L, col, alpha, ph) {
+  const N = 12, top = [], bot = [], spine = []
+  const wmax = L * 0.17
+  for (let i = 0; i <= N; i++) {
+    const u = i / N
+    const y = Math.sin(ph - u * 5.2) * L * 0.1 * Math.pow(u, 1.5)
+    const w = u < 0.3 ? wmax * Math.sqrt(Math.max(0, 1 - Math.pow((0.3 - u) / 0.3, 2))) : wmax * (1 - 0.82 * Math.pow((u - 0.3) / 0.7, 1.2))
+    const x = L * (0.5 - u)
+    spine.push([x, y]); top.push([x, y - w]); bot.push([x, y + w])
+  }
+  const tail = spine[N], swing = Math.sin(ph - 5.9) * L * 0.07
+  ctx.fillStyle = css(col, alpha * 0.75)                     // tail fin
+  ctx.beginPath(); ctx.moveTo(tail[0] + L * 0.02, tail[1])
+  ctx.quadraticCurveTo(tail[0] - L * 0.12, tail[1] - L * 0.05 + swing * 0.5, tail[0] - L * 0.24, tail[1] - L * 0.17 + swing)
+  ctx.quadraticCurveTo(tail[0] - L * 0.18, tail[1] + swing, tail[0] - L * 0.24, tail[1] + L * 0.17 + swing)
+  ctx.quadraticCurveTo(tail[0] - L * 0.12, tail[1] + L * 0.05 + swing * 0.5, tail[0] + L * 0.02, tail[1])
+  ctx.fill()
+  ctx.fillStyle = css(col, alpha * 0.7)                      // dorsal fin
+  ctx.beginPath(); ctx.moveTo(top[4][0], top[4][1]); ctx.quadraticCurveTo(top[5][0], top[5][1] - L * 0.15, top[7][0], top[7][1]); ctx.closePath(); ctx.fill()
+  ctx.fillStyle = css(col, alpha)                            // body
+  ctx.beginPath(); ctx.moveTo(top[0][0], top[0][1])
+  for (let i = 1; i <= N; i++) ctx.lineTo(top[i][0], top[i][1])
+  for (let i = N; i >= 0; i--) ctx.lineTo(bot[i][0], bot[i][1])
+  ctx.closePath(); ctx.fill()
+  ctx.fillStyle = css(mix(col, [255, 255, 255], 0.55), alpha * 0.4)   // lighter belly
+  ctx.beginPath(); ctx.moveTo(spine[1][0], spine[1][1] + wmax * 0.15)
+  for (let i = 2; i <= N - 1; i++) ctx.lineTo(spine[i][0], spine[i][1] + (bot[i][1] - spine[i][1]) * 0.35)
+  for (let i = N - 1; i >= 1; i--) ctx.lineTo(bot[i][0], bot[i][1] - 0.4)
+  ctx.closePath(); ctx.fill()
+  ctx.fillStyle = css(col, alpha * 0.8)                      // side fin, flapping
+  ctx.beginPath(); ctx.ellipse(L * 0.18, spine[3][1] + wmax * 0.35, L * 0.1, L * 0.035, 0.5 + Math.sin(ph * 1.3) * 0.3, 0, TAU); ctx.fill()
+  ctx.fillStyle = `rgba(255,255,255,${alpha})`               // eye
+  ctx.beginPath(); ctx.arc(L * 0.36, -wmax * 0.22, Math.max(px(1.2), L * 0.028), 0, TAU); ctx.fill()
+  ctx.fillStyle = `rgba(5,15,30,${alpha})`
+  ctx.beginPath(); ctx.arc(L * 0.37, -wmax * 0.22, Math.max(px(0.6), L * 0.014), 0, TAU); ctx.fill()
+}
+
+Stage.run(({ now, t, dt }) => {
+  const { W, H, m, mode } = G
+  const item = S.active && S.active.item
+  const working = Stage.working()
+  const thinking = working && !item
+  const color = item ? (item.error ? '#ff5a5a' : KINDS[item.kind].color) : thinking ? '#b98cff' : '#7f8fb8'
+  energy += ((item || thinking ? 1 : 0) - energy) * Math.min(1, dt * 3)
+  const beat = 0.5 + 0.5 * Math.sin(t * (energy > 0.5 ? 3.6 : 1.1))
+  const share = Stage.contextShare()
+
+  // ---- layout: the tank is everything between the top bar and the caption -----------
+  const capH = px(mode === 'tiny' ? 18 : 26)
+  const statsH = mode === 'full' && Stage.settings.numbers === 'on' ? px(20) : 0
+  const top = m + (mode === 'tiny' ? 0 : px(30))
+  const bottom = H - m - capH - statsH
+  const tankH = Math.max(px(40), bottom - top)
+  const sandH = mode === 'tiny' ? px(5) : Math.min(px(30), tankH * 0.07)
+  const water = tankH - sandH
+  const gx = W - m - px(5)                                    // the context gauge
+  const rx0 = m + W * 0.03, rx1 = Math.max(rx0 + px(20), W - m - W * 0.05 - px(8))
+  const ry0 = top + tankH * 0.1, ry1 = top + water - tankH * 0.04
+  const U = Math.sqrt(W * H)
+
+  // ---- water: tint that gets darker with depth, and slow rays of light ----------------
+  ctx.globalCompositeOperation = 'source-over'
+  const wg = ctx.createLinearGradient(0, top, 0, top + tankH)
+  wg.addColorStop(0, 'rgba(60,140,210,0.30)'); wg.addColorStop(0.6, 'rgba(20,70,130,0.2)'); wg.addColorStop(1, 'rgba(4,12,30,0.35)')
+  ctx.globalAlpha = 1; ctx.fillStyle = wg; ctx.fillRect(0, top, W, tankH)
+  mark('water', 0, top, W, top + tankH)
+  ctx.globalCompositeOperation = 'lighter'
+  for (let i = 0; i < 6; i++) {
+    const cx0 = W * (0.06 + 0.17 * i) + Math.sin(t * 0.09 + i * 1.7) * W * 0.03
+    const w0 = W * 0.02, w1 = W * (0.07 + 0.02 * hashN(i)), yb = top + water * (0.7 + 0.2 * hashN(i + 9))
+    const g = ctx.createLinearGradient(0, top, 0, yb)
+    g.addColorStop(0, 'rgba(170,215,255,0.13)'); g.addColorStop(1, 'rgba(170,215,255,0)')
+    ctx.globalAlpha = 0.55 + 0.45 * Math.sin(t * 0.25 + i * 2.3) ** 2; ctx.fillStyle = g
+    const sk = (cx0 - W / 2) * 0.08
+    ctx.beginPath(); ctx.moveTo(cx0 - w0, top); ctx.lineTo(cx0 + w0, top); ctx.lineTo(cx0 + sk + w1, yb); ctx.lineTo(cx0 + sk - w1, yb); ctx.closePath(); ctx.fill()
+  }
+  // specks hanging in the water: the more context is in use, the more there are
+  const specks = Math.round(18 + 150 * Math.sqrt(share.share))
+  for (let i = 0; i < specks; i++) {
+    const sx = rx0 + (rx1 - rx0) * ((hashN(i) + Math.sin(t * 0.15 + i) * 0.012 + 1) % 1)
+    const sy = top + water * ((hashN(i + 77) + t * 0.004 * (0.4 + hashN(i + 5))) % 1)
+    light(sx, sy, px(1.3 + hashN(i + 3) * 1.3), '#bfe0ff', 0.1 + 0.2 * hashN(i + 11))
+  }
+
+  // ---- the surface = Claude: a gently moving line ----------------------------------------
+  ctx.globalAlpha = 0.5; ctx.strokeStyle = '#cfe6ff'; ctx.lineWidth = px(1.2)
+  ctx.beginPath()
+  for (let k = 0; k <= 48; k++) { const x = (k / 48) * W, y = top + Math.sin(k * 0.55 + t * 0.9) * px(1.2) + Math.sin(k * 0.21 - t * 0.5) * px(1); k ? ctx.lineTo(x, y) : ctx.moveTo(x, y) }
+  ctx.stroke()
+
+  // ---- work without a file: shafts of light from the surface, for as long as it runs -------
+  const turn = S.turn || S.turns.filter(x => x.end).slice(-1)[0]
+  const shafts = []
+  const addShaft = (a, strong, red, fade) => {
+    if (shafts.some(s => s.a === a) || shafts.length > 4) return
+    shafts.push({ a, strong, red, fade: fade == null ? 1 : fade })
+  }
+  if (item && !item.file && item.kind !== 'you') addShaft(item, 1)
+  if (item && item.kind === 'you') addShaft(item, 1)
+  if (S.turn && !S.turn.end) for (const a of S.turn.actions) if (!a.end && !a.file && a.kind !== 'agent' && a !== item) addShaft(a, 0.55)
+  for (const c of S.cracks) {
+    const a = S.byId.get(c.id)
+    if (a && !a.file) addShaft(a, 0.8, true, c.healed ? Math.max(0, 1 - (now - c.healed) / 1400) : 0.7 + 0.3 * Math.sin(t * 9))
+  }
+  const taken = []
+  const pending = []            // labels to place after everything is drawn
+  const sxMin = rx0 + W * 0.05, sxMax = rx1 - W * 0.05
+  for (const s of shafts) {
+    const a = s.a, col = s.red ? '#ff5a5a' : KINDS[a.kind].color
+    const x = sxMin + (sxMax - sxMin) * hash(a.id || a.label || a.pseudo)
+    const len = water * (s.strong === 1 ? 0.75 : 0.55), wid = W * 0.045 * (s.strong === 1 ? 1.3 : 1)
+    const g = ctx.createLinearGradient(0, top, 0, top + len)
+    g.addColorStop(0, col + '66'); g.addColorStop(1, col + '00')
+    ctx.globalAlpha = s.fade * (0.55 + 0.25 * Math.sin(t * 1.7 + x))
+    ctx.fillStyle = g
+    ctx.beginPath(); ctx.moveTo(x - wid * 0.25, top); ctx.lineTo(x + wid * 0.25, top); ctx.lineTo(x + wid, top + len); ctx.lineTo(x - wid, top + len); ctx.closePath(); ctx.fill()
+    mark('shaft', x - wid, top, x + wid, top + len)
+    // motes fall down the shaft, and ripples spread on the surface
+    const age = (now - (s.red ? a.end || a.start : S.active && S.active.item === a ? S.active.since : a.start)) / 1000
+    for (let j = 0; j < 16; j++) {
+      const f = (age * (0.25 + hashN(j) * 0.25) + hashN(j + 40)) % 1
+      light(x + (hashN(j + 5) - 0.5) * wid * 1.3 * f, top + f * len, px(2) + wid * 0.03, col, Math.sin(f * Math.PI) * 0.8 * s.fade)
+    }
+    for (let j = 0; j < 3; j++) {
+      const k = (t * 0.7 + j / 3) % 1, r = k * W * 0.09 * (s.strong === 1 ? 1 : 0.7)
+      ctx.globalAlpha = (1 - k) * 0.6 * s.fade; ctx.strokeStyle = col; ctx.lineWidth = px(1.2)
+      ctx.beginPath(); ctx.ellipse(x, top + px(2), Math.max(1, r), Math.max(0.5, r * 0.16), 0, 0, TAU); ctx.stroke()
+    }
+    if (!a.end && a.kind === 'run') pending.push({ text: `${a.label}  ${Stage.clock(now - a.start)}`, x, y: top + len * 0.6, ys: [0.6, 0.4, 0.78].map(q => top + len * q), col, size: 11.5, run: true })
+    else if (!a.end || s.strong === 1) pending.push({ text: a.label, x, y: top + len * 0.6, ys: [0.6, 0.4, 0.78].map(q => top + len * q), col, size: 11.5, run: false })
+  }
+  if (thinking) {                                      // Claude thinking: slow rings at the surface and drifting motes
+    const x = W / 2
+    for (let j = 0; j < 3; j++) {
+      const k = (t * 0.35 + j / 3) % 1, r = k * W * 0.2
+      ctx.globalAlpha = (1 - k) * 0.5; ctx.strokeStyle = '#b98cff'; ctx.lineWidth = px(1.2)
+      ctx.beginPath(); ctx.ellipse(x, top + px(2), Math.max(1, r), Math.max(0.5, r * 0.15), 0, 0, TAU); ctx.stroke()
+    }
+    halo(x, top, W * 0.12, '#b98cff', 0.25 + 0.1 * beat)
+    for (let j = 0; j < 10; j++) {
+      const f = (t * 0.08 + hashN(j)) % 1
+      light(x + Math.sin(t * 0.7 + j * 2) * W * 0.07 * f, top + f * water * 0.5, px(2.5), '#b98cff', Math.sin(f * Math.PI) * 0.7)
+    }
+  }
+
+  // ---- the fish: one per file, newest touched first -----------------------------------------
+  const maxFish = mode === 'full' ? 14 : mode === 'compact' ? 7 : 3
+  const files = [...S.files.values()].sort((a, b) => b.last - a.last).slice(0, maxFish)
+  const lenOf = f => Math.min(0.15, 0.062 + 0.026 * Math.log2(1 + f.reads + f.edits)) * U
+  // each school gets its own depth band and a side, so the tank is inhabited at every height
+  const dirs = [...new Set(files.map(f => dirOf(f.path)))].sort((a, b) => hash(a) - hash(b))
+  const schools = new Map()
+  dirs.forEach((d, di) => {
+    const mem = files.filter(f => dirOf(f.path) === d)
+    const sumL = mem.reduce((q, f) => q + lenOf(f), 0)
+    const rxs = Math.min((rx1 - rx0) * 0.3, Math.max(Math.min(rx1 - rx0, ry1 - ry0) * 0.1, sumL * 0.3))
+    const rys = Math.min(rxs * 0.7, (ry1 - ry0) / dirs.length * 0.45)
+    const fx = 0.5 + (((di * 0.618 + 0.15) % 1) - 0.5) * 0.7
+    const ax = Math.max(rx0 + rxs, Math.min(rx1 - rxs, rx0 + (rx1 - rx0) * fx + Math.sin(t * 0.07 + di * 2.1) * (rx1 - rx0) * 0.03))
+    const ay = Math.max(ry0 + rys, Math.min(ry1 - rys, ry0 + (ry1 - ry0) * (dirs.length > 1 ? di / (dirs.length - 1) : 0.5) + Math.cos(t * 0.06 + di * 1.3) * (ry1 - ry0) * 0.02))
+    schools.set(d, { mem, ax, ay, rxs, rys, w: 0.2 + 0.1 * hash(d + 'w'), dirn: di % 2 ? -1 : 1, ph: hash(d) * TAU })
+  })
+  const maxTouch = Math.max(2, ...files.map(f => f.reads + f.edits))
+  const cracked = new Map()
+  for (const c of S.cracks) if (!cracked.has(c.key) || !c.healed) cracked.set(c.key, c)
+  const drawn = []
+  for (const f of files) {
+    const touches = f.reads + f.edits
+    const on = !!(item && item.file === f.path)
+    const L0 = lenOf(f)
+    const z = Math.min(1, 0.25 + 0.75 * Math.log2(1 + touches) / Math.log2(1 + maxTouch))     // bigger = nearer = brighter
+    let s = fish.get(f.path)
+    const sc = schools.get(dirOf(f.path)), k = sc.mem.indexOf(f)
+    const ph0 = sc.ph + TAU * k / sc.mem.length, ang = sc.dirn * t * sc.w + ph0
+    let tx = sc.ax + Math.cos(ang) * sc.rxs, ty = sc.ay + Math.sin(ang) * sc.rys
+    if (on) { tx = (rx0 + rx1) / 2; ty = top + water * 0.5 }
+    const d0 = -Math.sin(ang) * sc.dirn >= 0 ? 1 : -1
+    if (!s) { s = { x: tx, y: ty, vx: 0, vy: 0, ph: ph0, face: d0, dir: d0, sink: 0, L: L0, glow: 0 }; fish.set(f.path, s) }
+    // a soft spring toward the swim target, so the motion never jerks
+    s.vx += ((tx - s.x) * 1.6 - s.vx * 2.3) * dt; s.vy += ((ty - s.y) * 1.6 - s.vy * 2.3) * dt
+    s.x += s.vx * dt; s.y += s.vy * dt
+    const sp = Math.hypot(s.vx, s.vy)
+    s.ph += dt * (2.6 + sp / (s.L || L0) * 7)
+    if (Math.abs(s.vx) > s.L * 0.03) s.dir = s.vx > 0 ? 1 : -1
+    s.face += (s.dir - s.face) * Math.min(1, dt * 4)
+    s.tilt = Math.max(-0.6, Math.min(0.6, s.dir * Math.atan2(s.vy, Math.max(1e-3, Math.abs(s.vx)))))
+    const c = cracked.get(f.path)
+    const failing = c && !c.healed
+    const sinkWant = c ? (failing ? Math.min(1, (now - c.start) / 1200) : Math.max(0, 1 - (now - c.healed) / 1400)) * water * 0.1 : 0
+    s.sink += (sinkWant - s.sink) * Math.min(1, dt * 2.5)
+    s.L += ((on ? L0 * 1.5 : L0) - s.L) * Math.min(1, dt * 2)
+    s.glow += ((on ? 1 : 0) - s.glow) * Math.min(1, dt * 4)
+    s.z = on ? 1.5 : z
+    s.file = f; s.on = on; s.failing = c ? (failing ? 1 : Math.max(0, 1 - (now - c.healed) / 1400)) : 0
+    // keep the whole fish in the tank
+    const hw = s.L * 0.82, hh = s.L * 0.3
+    s.x = Math.max(m + hw, Math.min(W - m - hw - px(10), s.x))
+    s.y = Math.max(top + hh + px(4), Math.min(top + water - hh - s.sink, s.y))
+    drawn.push(s)
+  }
+  for (let it = 0; it < 8; it++) for (let i = 0; i < drawn.length; i++) for (let j = i + 1; j < drawn.length; j++) {
+    const A = drawn[i], B = drawn[j], hl = (A.L + B.L) * 0.5
+    const dx = B.x - A.x, dy = (B.y + B.sink) - (A.y + A.sink)
+    const ex = dx / (hl * 1.0), ey = dy / (hl * 0.45), d = Math.hypot(ex, ey)
+    if (d >= 1) continue
+    const push = (1 - d) * 0.5, nx = (d ? ex : 1) / (d || 1), ny = (d ? ey : 0) / (d || 1)
+    const wa = A.on ? 0 : 1, wb = B.on ? 0 : 1, tot = wa + wb || 1
+    A.x -= nx * push * hl * 1.0 * wa / tot * 2; A.y -= ny * push * hl * 0.45 * wa / tot * 2
+    B.x += nx * push * hl * 1.0 * wb / tot * 2; B.y += ny * push * hl * 0.45 * wb / tot * 2
+  }
+  for (const [k] of fish) if (!files.some(f => f.path === k)) fish.delete(k)
+  drawn.sort((a, b) => a.z - b.z)
+
+  // the stream that joins the working fish to the surface
+  const onFish = drawn.find(s => s.on)
+  if (onFish && item) {
+    const fx = onFish.x, fy = onFish.y + onFish.sink, age = (now - S.active.since) / 1000
+    const edit = item.kind === 'edit'
+    for (let j = 0; j < 30; j++) {
+      const f = (age * (0.28 + hashN(j + 7) * 0.3) + hashN(j)) % 1
+      const y = edit ? fy - (fy - top) * f : top + (fy - top) * f          // edits rise, reads sink
+      const x = fx + Math.sin(f * 9 + j) * onFish.L * 0.12 * (edit ? f : 1 - f) + (hashN(j + 2) - 0.5) * onFish.L * 0.1
+      const fade = Math.min(1, Math.sin(f * Math.PI) * 1.8)
+      const r = px(1.6) + hashN(j + 3) * onFish.L * 0.045
+      if (edit) { ring(x, y, r, '#ffd9a8', fade * 0.8, px(1)); light(x - r * 0.3, y - r * 0.3, r * 0.5, '#ffffff', fade * 0.7) }
+      else { light(x, y, r * 1.6, KINDS.read.color, fade * 0.9); light(x, y, r * 0.6, '#ffffff', fade) }
+    }
+    halo(fx, top, W * 0.07, color, 0.3 + 0.2 * beat)
+  }
+
+  // sand and the pearls of finished turns
+  ctx.globalCompositeOperation = 'source-over'
+  const sy0 = top + water
+  const sg = ctx.createLinearGradient(0, sy0, 0, sy0 + sandH)
+  sg.addColorStop(0, 'rgba(214,190,140,0.0)'); sg.addColorStop(1, 'rgba(214,190,140,0.22)')
+  ctx.globalAlpha = 1; ctx.fillStyle = sg; ctx.fillRect(0, sy0, W, sandH)
+  const done = S.turns.filter(x => x.end)
+  if (mode !== 'tiny' && done.length) {
+    const step = Math.max(px(9), Math.min(px(22), (rx1 - rx0) / 20)), fits = Math.max(1, Math.floor((rx1 - rx0) / step))
+    done.slice(-fits).forEach((tn, i) => {
+      const x = rx0 + step * (i + 0.5), n = tn.actions.length
+      const r = Math.min(sandH * 0.4, px(2) + Math.sqrt(n) * px(0.8)), y = sy0 + sandH * 0.58
+      const failed = tn.actions.some(a => a.error)
+      ctx.globalAlpha = 0.85; ctx.fillStyle = '#e9eefc'; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill()
+      ctx.globalAlpha = 1; ctx.fillStyle = failed ? '#ff5a5a' : 'rgba(255,255,255,0.9)'; ctx.beginPath(); ctx.arc(x - r * 0.3, y - r * 0.3, Math.max(px(0.7), r * 0.28), 0, TAU); ctx.fill()
+      mark('pearl', x - r, y - r, x + r, y + r)
+    })
+  }
+
+  // the fish themselves, far to near
+  for (const s of drawn) {
+    const edShare = s.file.edits / Math.max(1, s.file.reads + s.file.edits)
+    let col = mix(BLUE, ORANGE, Math.min(1, edShare * 1.15))
+    const dim = s.on ? 1 : 0.78 + 0.22 * Math.min(1, s.z)
+    col = mix(DEEP, col, dim)
+    if (s.failing) col = mix(col, RED, 0.55 + 0.4 * s.failing * Math.sin(t * 10) ** 2)
+    ctx.globalCompositeOperation = 'lighter'
+    const gy = s.y + s.sink
+    halo(s.x, gy, s.L * (s.on ? 1.2 : 0.7), hex(s.failing ? RED : col), (s.on ? 0.3 + 0.2 * beat : 0.07))
+    ctx.globalCompositeOperation = 'source-over'
+    ctx.globalAlpha = 1
+    ctx.save(); ctx.translate(s.x, gy); ctx.rotate(s.tilt); ctx.scale(Math.abs(s.face) < 0.06 ? 0.06 * Math.sign(s.face || 1) : s.face, 1)
+    drawFish(s.L, col, s.on ? 1 : 0.92, s.ph)
+    ctx.restore()
+    const e = s.L * 0.72
+    mark('fish ' + s.file.name, s.x - e, gy - s.L * 0.3, s.x + e, gy + s.L * 0.3)
+    taken.push({ x0: s.x - s.L * 0.78, y0: gy - s.L * 0.3, x1: s.x + s.L * 0.58, y1: gy + s.L * 0.3 })
+    if (s.on) { ctx.globalCompositeOperation = 'lighter'; light(s.x + s.face * s.L * 0.3, gy, s.L * 0.22, '#ffffff', 0.25 + 0.2 * beat) }
+  }
+  ctx.globalCompositeOperation = 'source-over'
+
+  // ripples where an action just finished
+  for (const r of S.ripples) {
+    const age = (now - r.start) / 1100, s = r.item.file && fish.get(r.item.file)
+    const col = r.item.error ? '#ff5a5a' : KINDS[r.item.kind].color
+    if (s) ring(s.x, s.y + s.sink, s.L * 0.5 + age * s.L * 0.6, col, (1 - age) * 0.7, px(1 + (1 - age) * 2))
+    else ring(W / 2, top, age * W * 0.25, col, (1 - age) * 0.4, px(1.2))
+  }
+
+  // ---- jellyfish: helpers (sub-agents) at work -----------------------------------------------
+  //   bell size = steps taken (log scale); bell colour = the kind of step it is on now; tentacles = one
+  //   per few steps, tipped in the colour of each kind of work so far; the bell squeezes and a ring
+  //   spreads on every new step (red when one failed)
+  const jelly = [], jl = [...S.agents.values()]
+  jl.forEach((g, i) => {
+    const out = g.end ? Math.max(0, 1 - (now - g.end) / 800) : Math.min(1, (now - g.start) / 900)
+    g.jn = ease(g.jn || 0, Math.min(1, Math.log2(1 + g.steps) / 6), dt, 3)
+    const lane = (i + 0.5) / jl.length, h = hash(g.id)               // side by side across the tank, so none sits on another
+    g.jx = g.jx == null ? lane : ease(g.jx, lane, dt, 2)
+    const col = g.cur ? KINDS[g.cur.kind].color : KINDS.agent.color
+    const pu = Math.max(0, 1 - (now - g.pulse) / 900), bad = Math.max(0, 1 - (now - g.failPulse) / 1400)
+    const jr = Math.min(px(34), U * 0.05) * (0.35 + 0.65 * g.jn) * out
+    const x = rx0 + (rx1 - rx0) * g.jx + Math.sin(t * 0.3 + h * 9) * Math.min(W * 0.02, (rx1 - rx0) / jl.length * 0.12)
+    const y = top + water * (0.15 + 0.08 * (i % 3)) + jr * 0.4 + Math.sin(t * 0.8 + h * 6) * px(6) - pu * jr * 0.15
+    const squeeze = 0.85 + 0.15 * Math.sin(t * 2.2 + h * 7) - 0.25 * pu
+    ctx.globalCompositeOperation = 'lighter'
+    halo(x, y, jr * (3 + pu), col, (0.25 + 0.2 * pu) * out)
+    ctx.globalAlpha = 0.75 * out; ctx.fillStyle = col
+    ctx.beginPath(); ctx.ellipse(x, y, jr, jr * 0.7 * squeeze, 0, Math.PI, TAU); ctx.fill()
+    light(x, y - jr * 0.15, jr * 0.4, '#ffffff', (0.3 + 0.5 * pu) * out)
+    const kinds = Object.keys(g.by), nt = g.steps ? Math.min(11, 3 + Math.round(g.steps / 2)) : 3, len = 4 + Math.round(g.jn * 4)
+    ctx.lineWidth = px(1.1); ctx.lineCap = 'round'
+    for (let k = 0, ki = 0, cum = kinds.length ? g.by[kinds[0]] : 0; k < nt; k++) {
+      while (ki < kinds.length - 1 && (k + 0.5) / nt * g.steps >= cum) cum += g.by[kinds[++ki]]
+      const dx = (k - (nt - 1) / 2) / Math.max(1, nt - 1) * jr * 1.7, c = kinds.length ? KINDS[kinds[ki]].color : KINDS.agent.color
+      ctx.strokeStyle = c; ctx.globalAlpha = 0.5 * out; ctx.beginPath(); ctx.moveTo(x + dx, y)
+      let ex = x + dx, ey = y
+      for (let q = 1; q <= len; q++) { ex = x + dx + Math.sin(t * 2 + q * 0.8 + k) * jr * 0.16; ey = y + q * jr * 0.28; ctx.lineTo(ex, ey) }
+      ctx.stroke(); light(ex, ey, Math.max(px(1.5), jr * 0.1), c, 0.9 * out)
+    }
+    if (pu > 0) ring(x, y, jr * (1.1 + (1 - pu) * 1.6), col, pu * 0.8 * out, px(1.5))
+    if (bad > 0) ring(x, y, jr * (1.3 + (1 - bad) * 1.3), '#ff5a5a', bad * out, px(2))
+    const ext = { x0: x - jr * 1.1, y0: y - jr * 1.1, x1: x + jr * 1.1, y1: y + jr * (0.28 * len + 0.3) }
+    mark('jelly ' + g.label, ext.x0, ext.y0, ext.x1, ext.y1)
+    jelly.push({ x, y, jr, ext, g, out })
+    taken.push(ext)
+  })
+  const busy = jl.filter(g => !g.end)
+  ctx.globalCompositeOperation = 'source-over'
+
+  // ---- the context gauge on the right edge: the bottom of the tank is the limit -----------------
+  const near = share.share > 0.8, gl = tankH, fillEnd = top + gl * share.share
+  ctx.globalAlpha = 0.28; ctx.strokeStyle = '#8ea0d0'; ctx.lineWidth = px(1)
+  ctx.beginPath(); ctx.moveTo(gx, top); ctx.lineTo(gx, top + gl); ctx.stroke()
+  for (let k = 0; k <= 4; k++) { const y = top + gl * k / 4; ctx.beginPath(); ctx.moveTo(gx - px(k % 2 ? 3 : 5), y); ctx.lineTo(gx, y); ctx.stroke() }
+  if (S.ctx) {
+    ctx.globalAlpha = 0.9; ctx.strokeStyle = near ? '#ffb347' : '#8ea0d0'; ctx.lineWidth = px(3)
+    ctx.beginPath(); ctx.moveTo(gx, top); ctx.lineTo(gx, fillEnd); ctx.stroke()
+    ctx.globalCompositeOperation = 'lighter'; light(gx, fillEnd, px(7), near ? '#ffb347' : '#cfe0ff', 0.9); ctx.globalCompositeOperation = 'source-over'
+  }
+  mark('gauge', gx - px(6), top, gx + px(3), top + gl)
+
+  // ---- words: labels never overlap and never leave the panel ----------------------------------------
+  const showNames = Stage.settings.labels !== 'off'
+  if (showNames && mode !== 'tiny') for (const j of jelly) {         // helpers are labelled first, since their line changes with every step; name and count; in the full panel also what each is doing now
+    if (j.out < 0.5) continue
+    const short = mode !== 'full' || Stage.settings.labels === 'short'
+    const o = { size: 11.5, maxWidth: Math.min(px(short ? 150 : 270), W * (short ? 0.36 : 0.55)) }
+    // tries: below or above with both lines, then name and count only, then beside the bell
+    let ok = false
+    tries: for (const [brief, side, beside] of [...(short ? [] : [[0, 1, 0], [0, -1, 0]]), [1, 1, 0], [1, -1, 0], [1, 0, 1], [1, 0, -1]]) {
+      const y1 = side > 0 ? j.ext.y1 + px(10) : side < 0 ? j.ext.y0 - px(brief ? 10 : 25) : j.y
+      const tag = Stage.agentTag(j.g, { ...o, weight: 600 }), w0 = box(tag, 0, y1, { ...o, weight: 600 }).w
+      const x1 = j.x + beside * (j.jr * 1.3 + px(6) + w0 / 2)
+      const lb = box(tag, x1, y1, { ...o, weight: 600 }), nb = brief ? null : box(Stage.agentNow(j.g), j.x, y1 + px(15), o)
+      if (Math.abs(lb.y - y1) > 1 || Math.abs(lb.x - x1) > 1 || (nb && Math.abs(nb.y - y1 - px(15)) > 1) || taken.some(k => overlaps(k, lb) || (nb && overlaps(k, nb)))) continue
+      taken.push(lb); draw(lb, KINDS.agent.color, 0.95, { ...o, weight: 600 })
+      if (nb) { taken.push(nb); draw(nb, j.g.cur ? KINDS[j.g.cur.kind].color : '#a9b4d6', 0.95, o) }
+      ok = true; break tries
+    }
+    if (!ok) Stage.agentPlate(j.g, j.x, j.y, j.jr * 1.3, taken)       // no clear spot: at least its step count
+  }
+  const order = [...drawn].sort((a, b) => (b.on ? 1 : 0) - (a.on ? 1 : 0) || b.z - a.z)
+  order.forEach((s, i) => {
+    if (!showNames) return
+    if ((mode === 'compact' || Stage.settings.labels === 'short') && i > 2 && !s.on) return
+    if (mode === 'tiny' && !s.on) return
+    const o = { size: s.on ? 13.5 : 11.5, weight: s.on ? 600 : 500, maxWidth: Math.min(px(170), W * 0.36) }
+    const gy = s.y + s.sink
+    for (const [side, extra] of [[1, 0], [-1, 0], [1, 1], [-1, 1]]) {
+      const off = s.L * 0.34 + px(9) + extra * px(14)
+      const b = box(s.file.name, s.x, gy + side * off, o)
+      if (taken.some(k => overlaps(k, b)) || Math.abs(b.y - (gy + side * off)) > 1) continue
+      taken.push(b); draw(b, s.on ? '#ffffff' : '#bcd4f7', s.on ? 1 : 0.55 + 0.4 * Math.min(1, s.z), o); return
+    }
+  })
+  if (showNames && mode !== 'tiny') for (const p of pending) {
+    if (mode === 'compact' && !p.run) continue
+    const o = { size: p.size, maxWidth: Math.min(px(190), W * 0.4) }
+    for (const yy of p.ys) {                 // the label sits on its own shaft, so it is plainly its label
+      const b = box(p.text, p.x, yy, o)
+      if (taken.some(k => overlaps(k, b))) continue
+      taken.push(b); draw(b, p.col, 0.95, o); break
+    }
+  }
+  if (mode !== 'tiny') {
+    const o = { size: 11 }
+    draw(box('Claude', W - m - px(34), top - px(9), o), '#cfe6ff', 0.6, o)
+    if (S.ctx && mode === 'full') {
+      const b = box(`context ${Math.round(share.share * 100)}%`, gx - px(52), Math.max(top + px(8), fillEnd), { size: 11 })
+      if (!taken.some(k => overlaps(k, b))) draw(b, near ? '#ffb347' : '#9aa8cc', 0.9, { size: 11 })
+    }
+  }
+
+  // what is happening now, and the numbers in one line
+  let y = bottom + capH * 0.62
+  const caption = item ? (item.kind === 'you' ? item.label : `${KINDS[item.kind].verb} ${item.label}`) : thinking ? 'Thinking' : busy.length ? `Waiting on ${busy.length} helper${busy.length === 1 ? '' : 's'}` : 'Idle'
+  const co = { size: mode === 'tiny' ? 12.5 : 17, weight: 600, maxWidth: W - 2 * m }
+  draw(box(caption, W / 2, y, co), !item && !thinking && busy.length ? KINDS.agent.color : color, 1, co)
+  if (statsH) {
+    y += capH * 0.5 + statsH * 0.5
+    const sum = turn ? Stage.summary(turn) : null
+    const parts = [
+      turn && `turn ${Stage.clock(sum.ms)}`,
+      S.ctx ? `context ${Math.round(share.share * 100)}%` : null,
+      files.length ? `${files.length} fish in ${dirs.length} school${dirs.length === 1 ? '' : 's'}` : null,
+      sum && sum.failed ? `${sum.failed} failed` : null,
+      busy.length ? `${busy.length} helper${busy.length === 1 ? '' : 's'}, ${busy.reduce((n, g) => n + g.steps, 0)} steps` : null,
+      S.model ? S.model.replace(/^claude-/, '') : null,
+    ].filter(Boolean)
+    const so = { size: 12 }
+    ctx.font = font(12)
+    while (parts.length > 1 && ctx.measureText(parts.join('   ·   ')).width > W - 2 * m) parts.pop()
+    draw(box(parts.join('   ·   '), W / 2, y, so), '#9aa8cc', 0.9, so)
+  }
+})
+</script></body></html>

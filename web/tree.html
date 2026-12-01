@@ -1,0 +1,496 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Growing Tree</title>
+<style>html,body{margin:0;height:100%;background:#070912;overflow:hidden}canvas{display:block;width:100vw;height:100vh}</style>
+</head><body><canvas id="view"></canvas>
+<script src="stage.js"></script>
+<script>
+// Growing Tree: one tree for the whole session.
+//   trunk       grows taller with the number of turns; it is thicker the fuller the context is
+//   a branch    one turn, leaving the trunk in order (oldest lowest). It grows while its
+//               turn is open and then stays, darkening with real time since the turn ended
+//   a leaf      one action, on its turn's branch, coloured by kind, as large as it really
+//               lasted (a running action grows while it runs)
+//   unfolding   the action on screen: its leaf opens now and light runs up to it from the
+//               root of the file it works on (or the foot of the trunk)
+//   withered    a failed action: a red leaf that hangs; after four more turns it has
+//               fallen to the ground
+//   roots       the files used most: thicker with use, named at their tips
+//   a sapling   a helper (sub-agent) is a thin shoot rising from the ground beside the tree. It puts out
+//               one twig per step, coloured by the kind of step; its stem is thicker with more steps
+//               (log scale); a failed step is a withered red twig that hangs; the bud at its tip glows
+//               in the colour of the step now running and flares on every new step
+//   thinking    a turn is open but nothing is running: its branch tip pulses lilac
+const { KINDS, S, G, px, font, mark, box, draw, overlaps, light, halo, ring, hash } = Stage
+const ctx = Stage.mount(document.getElementById('view'))
+Stage.chrome('tree')
+Stage.connect()
+
+const RED = '#ff5a5a', WITHER = '#c4493f', LILAC = '#b98cff', TAU = Math.PI * 2
+const BARK_LIGHT = [186, 158, 134], BARK_DARK = [58, 52, 72]
+const mixRGB = (a, b, k) => `rgb(${Math.round(b[0] + (a[0] - b[0]) * k)},${Math.round(b[1] + (a[1] - b[1]) * k)},${Math.round(b[2] + (a[2] - b[2]) * k)})`
+const smooth = (a, b, k) => a + (b - a) * k
+
+let mouse = { x: -1, y: -1 }
+addEventListener('mousemove', e => { mouse = { x: e.clientX * G.DPR, y: e.clientY * G.DPR } })
+addEventListener('mouseleave', () => { mouse = { x: -1, y: -1 } })
+
+const state = new WeakMap()      // per turn: how far its branch has grown and where it sits on the trunk
+let trunkLen = 0, born = Date.now()
+
+/** A path of points with their running length, so light can travel along it. */
+function pathAt(pts, dist) {
+  let acc = 0
+  for (let i = 1; i < pts.length; i++) {
+    const seg = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y)
+    if (acc + seg >= dist || i === pts.length - 1) { const k = seg ? Math.max(0, Math.min(1, (dist - acc) / seg)) : 0; return { x: pts[i - 1].x + (pts[i].x - pts[i - 1].x) * k, y: pts[i - 1].y + (pts[i].y - pts[i - 1].y) * k } }
+    acc += seg
+  }
+  return pts[0]
+}
+const pathLen = pts => { let s = 0; for (let i = 1; i < pts.length; i++) s += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y); return s }
+
+/** A tapered, smooth limb: a filled ribbon along pts, each point carrying its own width w.
+ *  `shift` moves it sideways (a fraction of the width), for a lit edge. */
+function ribbon(pts, color, alpha, scale = 1, shift = 0) {
+  const n = pts.length, L = [], R = []
+  for (let i = 0; i < n; i++) {
+    const a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)]
+    const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1, nx = -dy / d, ny = dx / d
+    const w = pts[i].w * scale / 2, o = shift * pts[i].w
+    L.push({ x: pts[i].x + nx * (w + o), y: pts[i].y + ny * (w + o) }); R.push({ x: pts[i].x - nx * (w - o), y: pts[i].y - ny * (w - o) })
+  }
+  ctx.globalAlpha = alpha; ctx.fillStyle = color
+  ctx.beginPath(); ctx.moveTo(L[0].x, L[0].y)
+  for (let i = 1; i < n; i++) ctx.quadraticCurveTo(L[i - 1].x, L[i - 1].y, (L[i - 1].x + L[i].x) / 2, (L[i - 1].y + L[i].y) / 2)
+  ctx.lineTo(L[n - 1].x, L[n - 1].y); ctx.lineTo(R[n - 1].x, R[n - 1].y)
+  for (let i = n - 2; i >= 0; i--) ctx.quadraticCurveTo(R[i + 1].x, R[i + 1].y, (R[i + 1].x + R[i].x) / 2, (R[i + 1].y + R[i].y) / 2)
+  ctx.lineTo(R[0].x, R[0].y)
+  ctx.closePath(); ctx.fill()
+}
+
+/** One leaf: a pointed blade from (x, y) along `ang`; `open` 0 is a bud, 1 a full leaf. */
+function leaf(x, y, ang, len, wid, color, alpha, open) {
+  const w = wid * (0.28 + 0.72 * open), l = len * (0.45 + 0.55 * open)
+  const c = Math.cos(ang), s = Math.sin(ang), nx = -s, ny = c
+  ctx.globalAlpha = alpha; ctx.fillStyle = color
+  ctx.beginPath(); ctx.moveTo(x, y)
+  ctx.quadraticCurveTo(x + c * l * 0.45 + nx * w, y + s * l * 0.45 + ny * w, x + c * l, y + s * l)
+  ctx.quadraticCurveTo(x + c * l * 0.45 - nx * w, y + s * l * 0.45 - ny * w, x, y)
+  ctx.fill()
+  ctx.globalAlpha = alpha * 0.45; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = Math.max(0.6, len * 0.03)
+  ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + c * l * 0.86, y + s * l * 0.86); ctx.stroke()
+}
+
+Stage.run(({ now, t, dt }) => {
+  const { W, H, m, mode } = G
+  const tiny = mode === 'tiny'
+  const item = S.active && S.active.item
+  const working = Stage.working(), thinking = working && !item
+  const color = item ? (item.error ? RED : KINDS[item.kind].color) : thinking ? LILAC : '#7f8fb8'
+  const beat = 0.5 + 0.5 * Math.sin(t * (item || thinking ? 4.2 : 1.1))
+  const wind = Math.sin(t * 0.5) * 0.6 + Math.sin(t * 1.3 + 2) * 0.4
+
+  // ---- layout: shares of the panel ----------------------------------------------------
+  const capH = px(tiny ? 18 : 26)
+  const statsH = mode === 'full' && Stage.settings.numbers === 'on' ? px(20) : 0
+  const top = m + (tiny ? 0 : px(30))
+  const rootsBottom = H - m - capH - statsH
+  const rootsH = tiny ? 0 : Math.min(px(84), H * 0.12)
+  const ground = rootsBottom - rootsH
+  const Ht = Math.max(px(50), ground - top)
+  const cx = W / 2
+  const cs = Stage.contextShare()
+  const maxN = tiny ? 5 : mode === 'compact' ? 8 : 14
+  const rmaxLeaf = Math.min(px(21), Ht * 0.034, W * 0.034)
+  const margin = rmaxLeaf * 3.4
+
+  // ---- the trunk: taller with each turn, thicker with the context ---------------------------
+  const shown = S.turns.slice(-maxN)
+  const wantLen = Ht * (0.42 + 0.4 * Math.min(1, S.turns.length / maxN))
+  trunkLen = trunkLen ? smooth(trunkLen, wantLen, Math.min(1, dt * 1.2)) : wantLen
+  const gw = Math.max(px(3), Math.min(W, H) * (0.012 + 0.02 * cs.share))
+  const TK = 14, trunk = []
+  const lean = (hash('lean' + (S.turns[0] ? S.turns[0].start : 0)) - 0.5) * 0.04 * Ht
+  for (let k = 0; k <= TK; k++) {
+    const h = k / TK
+    const sway = wind * trunkLen * 0.012 * h * h
+    trunk.push({ x: cx + lean * h + Math.sin(h * 3 + 1.3) * gw * 0.35 * h + sway, y: ground - h * trunkLen, w: gw * (1 - 0.8 * h) * (1 + 0.55 * Math.exp(-h * 14)) + px(1.2) })
+  }
+  const trunkAt = hh => {            // a point on the trunk at height hh (px above ground)
+    const f = Math.max(0, Math.min(1, hh / trunkLen)) * TK, i = Math.min(TK - 1, Math.floor(f)), k = f - i
+    return { x: smooth(trunk[i].x, trunk[i + 1].x, k), y: smooth(trunk[i].y, trunk[i + 1].y, k), w: smooth(trunk[i].w, trunk[i + 1].w, k), i, k }
+  }
+
+  // ---- the branches: one per shown turn, in order from the bottom ---------------------------
+  const spacing = Math.min(trunkLen * 0.78 / Math.max(1, shown.length - 1), trunkLen * 0.2)
+  const Lmax = Math.max(px(24), Math.min(W / 2 - m - margin, Ht * 1.0)) * 0.98
+  const branches = [], leaves = [], byId = new Map()
+  shown.forEach((tn, i) => {
+    let st = state.get(tn)
+    if (!st) { st = { g: now - (tn.end || tn.start) > 5000 ? 1 : 0, h: null }; state.set(tn, st) }   // a turn already old when we meet it is fully grown
+    st.g = Math.min(1, st.g + dt * (tn.end ? 0.9 : 0.5))
+    const hWant = trunkLen * 0.14 + i * spacing
+    st.h = st.h == null ? hWant : smooth(st.h, hWant, Math.min(1, dt * 2.5))
+    const a = trunkAt(st.h), r = st.h / trunkLen
+    const side = (tn.n % 2 ? 1 : -1)
+    const seed = hash('b' + tn.start)
+    const n = tn.actions.length
+    const sp = Math.max(px(2.5), Math.min(Math.min(W, H) * 0.075, (Lmax * (1 - 0.45 * r)) / (n + 2.5)))
+    const L = Math.min(Lmax * (1 - 0.45 * r), sp * (n + 2.5))
+    const ease = 1 - Math.pow(1 - st.g, 3), Lg = Math.max(px(3), L * ease)
+    // the branch curve: it leaves the trunk low and bends upward, a little differently each time
+    const M = 12, pts = [{ x: a.x, y: a.y, w: a.w * 0.62 }]
+    let bx = a.x, by = a.y
+    const phi0 = 0.3 + 0.35 * seed, step = Lg / M
+    for (let k = 1; k <= M; k++) {
+      const u = k / M
+      let phi = Math.max(-0.6, Math.min(1.3, phi0 + (0.2 + 0.9 * r) * u - 0.95 * (1 - r) * u * u + 0.14 * Math.sin(u * 6 + seed * 9) + wind * 0.09 * u * u))   // low limbs arch and droop, high ones reach up
+      phi = Math.min(phi, Math.asin(Math.max(0, Math.min(1, (by - top - margin) / (step * 3)))))   // near the top of the panel a limb turns level instead of running out
+      bx += side * Math.cos(phi) * step; by -= Math.sin(phi) * step
+      bx = Math.max(m + margin, Math.min(W - m - margin, bx)); by = Math.max(top + margin, Math.min(ground - px(6), by))
+      pts.push({ x: bx, y: by, w: Math.max(px(1.4), a.w * 0.62 * (1 - u) ** 1.1) })
+    }
+    const cum = [0]
+    for (let k = 1; k < pts.length; k++) cum.push(cum[k - 1] + Math.hypot(pts[k].x - pts[k - 1].x, pts[k].y - pts[k - 1].y))
+    const at = d => {                  // point and heading at distance d along this branch
+      d = Math.max(0, Math.min(cum[M], d))
+      let k = 1; while (k < M && cum[k] < d) k++
+      const seg = cum[k] - cum[k - 1] || 1, f = (d - cum[k - 1]) / seg
+      return { x: smooth(pts[k - 1].x, pts[k].x, f), y: smooth(pts[k - 1].y, pts[k].y, f), dir: Math.atan2(pts[k].y - pts[k - 1].y, pts[k].x - pts[k - 1].x) }
+    }
+    const ageMin = tn.end ? (now - tn.end) / 60000 : 0
+    const dk = tn.end ? 0.5 + 0.5 * Math.exp(-ageMin / 25) : 1            // finished branches darken with time
+    const rank = shown.length - 1 - i
+    const b = { tn, st, pts, cum, at, dk, side, sp, L, Lg, hAttach: st.h, a, current: tn === S.turn && !tn.end, rank, idx: i }
+    branches.push(b)
+    // leaves: one per action, alternating sides, placed along the branch in order
+    const d0 = sp * 1.1
+    tn.actions.forEach((ac, j) => {
+      const s = Math.min(d0 + j * sp, L * 0.97)
+      if (s > Lg) return                                      // the branch has not reached here yet
+      const p = at(s), lside = j % 2 ? 1 : -1
+      const secs = Math.max(0, ((ac.end || now) - ac.start) / 1000)
+      const rr = Math.max(px(2.2), Math.min(rmaxLeaf, sp * 1.25) * (0.4 + 0.6 * Math.min(1, Math.log10(1 + secs) / Math.log10(91))))
+      const isActive = item && item.id === ac.id
+      const open = isActive ? Math.min(1, (now - S.active.since) / 900) : ac.end ? 1 : Math.min(1, 0.35 + secs / 6)
+      const L0 = { ac, b, x: p.x, y: p.y, dir: p.dir, side: lside, r: rr, secs, isActive, open, j }
+      leaves.push(L0)
+      byId.set(ac.id, L0)
+    })
+  })
+
+  // ---- roots: the files used most -------------------------------------------------------
+  const roots = []
+  const maxRoots = tiny ? 0 : mode === 'compact' ? 3 : 7
+  const files = [...S.files.values()].sort((a, b) => b.last - a.last).slice(0, maxRoots)
+  files.forEach((f, i) => {
+    const side = i % 2 ? 1 : -1, use = f.reads + f.edits
+    const spread = 0.3 + 0.9 * hash(f.path)
+    const base = { x: trunk[0].x + side * gw * 0.15, y: ground }
+    const len = rootsH * (0.9 + 0.5 * Math.min(1, use / 10))
+    const pts = [base]
+    let x = base.x, y = base.y, hd = Math.PI / 2 - side * spread * 0.5       // heading in screen angle: down, leaning out
+    for (let k = 1; k <= 8; k++) {
+      hd += side * -0.09 * Math.sin(k * 0.7 + hash(f.path) * 6) + (side > 0 ? -0.1 : 0.1) * 0.0
+      x += Math.cos(hd) * len / 8 * (0.9 + spread * 0.9) * 1.6 * (side > 0 ? 1 : 1)
+      y += Math.sin(hd) * len / 8 * 0.9
+      x = Math.max(m, Math.min(W - m, x)); y = Math.min(rootsBottom - px(10), y)
+      hd += side * 0.16 * (k / 8)                                           // roots curl out sideways
+      pts.push({ x, y })
+    }
+    const w0 = Math.min(gw * 0.45, px(1.4) + px(1.3) * Math.log2(1 + use))
+    roots.push({ f, pts, w0, side })
+  })
+  const rootOf = item && item.file ? roots.find(r => r.f.path === item.file) : null
+
+  // ---- where the work on screen is, and the path the light follows ---------------------------
+  let target = null, route = null
+  const tipBranch = branches.length ? branches[branches.length - 1] : null
+  if (item) {
+    const lf = !item.pseudo ? byId.get(item.id) : null
+    if (lf) target = { x: lf.x, y: lf.y, b: lf.b }
+    else if (item.pseudo === 'request' && tipBranch) target = { x: tipBranch.a.x, y: tipBranch.a.y, b: null }
+    else if (item.pseudo === 'answer' && tipBranch) target = { x: tipBranch.pts[tipBranch.pts.length - 1].x, y: tipBranch.pts[tipBranch.pts.length - 1].y, b: tipBranch }
+  } else if (thinking && tipBranch && tipBranch.current) {
+    const p = tipBranch.pts[tipBranch.pts.length - 1]
+    target = { x: p.x, y: p.y, b: tipBranch }
+  }
+  if (target) {
+    route = []
+    if (rootOf) for (let i = rootOf.pts.length - 1; i >= 0; i--) route.push(rootOf.pts[i])
+    else route.push({ x: trunk[0].x, y: ground + px(3) })
+    const b = target.b
+    if (b) {
+      const lim = b.hAttach
+      for (let k = 0; k <= TK; k++) { if ((k / TK) * trunkLen < lim) route.push(trunk[k]) }
+      route.push({ x: b.a.x, y: b.a.y })
+      const lf = !item || item.pseudo ? null : byId.get(item.id)
+      for (let k = 1; k < b.pts.length; k++) route.push(b.pts[k])
+      // stop the route at the leaf: replace the last points by the leaf itself
+      if (lf) {
+        let cut = route.length
+        let best = 1e18
+        for (let k = route.length - b.pts.length; k < route.length; k++) { const d = Math.hypot(route[k].x - target.x, route[k].y - target.y); if (d < best) { best = d; cut = k + 1 } }
+        route.length = cut
+        route.push({ x: target.x, y: target.y })
+      }
+    } else {
+      for (let k = 0; k <= TK; k++) route.push(trunk[k])
+    }
+  }
+
+  // ---- the ground ------------------------------------------------------------------------------
+  ctx.globalCompositeOperation = 'source-over'; ctx.lineCap = 'round'; ctx.lineJoin = 'round'
+  const gg = ctx.createLinearGradient(m, 0, W - m, 0)
+  gg.addColorStop(0, '#8ea0d000'); gg.addColorStop(0.5, '#8ea0d0'); gg.addColorStop(1, '#8ea0d000')
+  ctx.globalAlpha = 0.3; ctx.fillStyle = gg; ctx.fillRect(m, ground, W - 2 * m, px(1))
+  mark('ground', m, ground, W - m, ground + px(1))
+
+  // roots, under the ground
+  ctx.save(); ctx.beginPath(); ctx.rect(0, ground, W, rootsBottom - ground); ctx.clip()
+  for (const r of roots) {
+    const on = rootOf === r
+    for (let k = 1; k < r.pts.length; k++) {
+      ctx.globalAlpha = (on ? 0.9 : 0.5) * (1 - 0.5 * (k / r.pts.length))
+      ctx.strokeStyle = mixRGB(BARK_LIGHT, BARK_DARK, 0.75); ctx.lineWidth = Math.max(px(0.7), r.w0 * (1 - (k - 1) / r.pts.length))
+      ctx.beginPath(); ctx.moveTo(r.pts[k - 1].x, r.pts[k - 1].y); ctx.lineTo(r.pts[k].x, r.pts[k].y); ctx.stroke()
+    }
+  }
+  ctx.restore()
+
+  // ---- trunk ---------------------------------------------------------------------------------------
+  ribbon(trunk, mixRGB(BARK_LIGHT, BARK_DARK, 0.48), 1)
+  ribbon(trunk, mixRGB(BARK_LIGHT, BARK_DARK, 0.95), 0.32, 0.34, -0.2)      // the lit edge
+  ribbon(trunk, mixRGB(BARK_LIGHT, BARK_DARK, 0.2), 0.5, 0.3, 0.24)         // the shaded edge
+  mark('trunk', cx - gw * 2, trunk[TK].y, cx + gw * 2, ground + px(2))
+
+  // ---- branches ---------------------------------------------------------------------------------------
+  for (const b of branches) {
+    const bright = b.current ? 1 : 0.35 + 0.65 * b.dk
+    ribbon(b.pts, mixRGB(BARK_LIGHT, BARK_DARK, 0.25 + 0.5 * bright), 1)
+    ribbon(b.pts, mixRGB(BARK_LIGHT, BARK_DARK, 0.95), 0.25 * bright, 0.32, -0.2)
+    const tip = b.pts[b.pts.length - 1]
+    mark('branch ' + b.tn.n, Math.min(...b.pts.map(p => p.x)) - 1, Math.min(...b.pts.map(p => p.y)) - 1, Math.max(...b.pts.map(p => p.x)) + 1, Math.max(...b.pts.map(p => p.y)) + 1)
+    if (b.current) {                                                   // the growing tip of the open turn
+      ctx.globalCompositeOperation = 'lighter'
+      light(tip.x, tip.y, rmaxLeaf * (1.5 + (thinking ? 1.2 * beat : 0.4)), thinking ? LILAC : color, thinking ? 0.8 : 0.5)
+      ctx.globalCompositeOperation = 'source-over'
+      ctx.globalAlpha = 0.9; ctx.fillStyle = thinking ? LILAC : '#dfe6ff'
+      ctx.beginPath(); ctx.arc(tip.x, tip.y, Math.max(px(1.6), b.pts[b.pts.length - 1].w * 0.9), 0, TAU); ctx.fill()
+    }
+  }
+
+  // ---- leaves -----------------------------------------------------------------------------------------------
+  const hover = []
+  for (const L0 of leaves) {
+    const ac = L0.ac, b = L0.b
+    const old = b.rank
+    const aAge = ac.error ? 0.95 : b.current ? 0.95 : 0.4 + 0.5 * b.dk
+    const col = ac.error ? WITHER : KINDS[ac.kind].color
+    let x = L0.x, y = L0.y, ang
+    const base0 = { x, y }
+    const sw = Math.sin(t * 1.3 + L0.j * 1.7 + b.idx) * 0.1 * (0.6 + Math.abs(wind)) + wind * 0.06
+    if (ac.error) {
+      if (old >= 4) {                                                   // long failed: it has fallen to the ground
+        const gx = cx + (hash(ac.id + 'f') - 0.5) * Math.min(W * 0.8, Ht * 1.4), gy = ground - px(1.5)
+        leaf(gx, gy, hash(ac.id) * 0.5 - 0.25 + (hash(ac.id + 'q') > 0.5 ? 0 : Math.PI), L0.r * 1.6, L0.r * 0.4, '#8a3a36', 0.8, 1)
+        mark('fallen', gx - L0.r * 2, gy - L0.r, gx + L0.r * 2, gy + L0.r)
+        continue
+      }
+      ang = Math.PI / 2 + sw * 2.5                                      // hangs, withered, swaying a little more
+      const st = L0.r * 0.9
+      ctx.globalAlpha = 0.6; ctx.strokeStyle = '#7a5a52'; ctx.lineWidth = Math.max(px(0.8), L0.r * 0.12)
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(ang) * st, y + Math.sin(ang) * st); ctx.stroke()
+      x += Math.cos(ang) * st; y += Math.sin(ang) * st
+      leaf(x, y, ang + 0.08, L0.r * 2.1, L0.r * 0.62, WITHER, aAge, 1)
+      ctx.globalAlpha = 0.5; ctx.strokeStyle = '#ffb0a0'; ctx.lineWidth = px(0.8)
+      ctx.beginPath(); ctx.moveTo(x + Math.cos(ang) * L0.r * 0.5 - 2, y + Math.sin(ang) * L0.r * 0.5); ctx.lineTo(x + Math.cos(ang) * L0.r * 1.2 + 2, y + Math.sin(ang) * L0.r * 1.5); ctx.stroke()
+      L0.x = x + Math.cos(ang) * L0.r; L0.y = y + Math.sin(ang) * L0.r
+    } else {
+      ang = L0.dir + L0.side * (0.95 - 0.15 * L0.open) + sw + (1 - b.dk) * 0.25 * (Math.sin(L0.dir) >= 0 ? 1 : -1) * 0
+      const stalk = L0.r * 0.8
+      ctx.globalAlpha = 0.55 * (0.4 + 0.6 * b.dk); ctx.strokeStyle = mixRGB(BARK_LIGHT, BARK_DARK, 0.5); ctx.lineWidth = Math.max(px(0.7), L0.r * 0.1)
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(ang) * stalk, y + Math.sin(ang) * stalk); ctx.stroke()
+      x += Math.cos(ang) * stalk; y += Math.sin(ang) * stalk
+      const grow = 1 + (L0.isActive ? 0.18 * beat : 0)
+      leaf(x, y, ang, L0.r * 2.3 * grow, L0.r * 0.78 * grow, col, aAge * (ac.end ? 1 : 0.9), L0.open)
+      L0.x = x + Math.cos(ang) * L0.r * 1.1; L0.y = y + Math.sin(ang) * L0.r * 1.1
+    }
+    L0.ext = L0.r * 1.5
+    mark('leaf', Math.min(L0.x, base0.x) - L0.r, Math.min(L0.y, base0.y) - L0.r, Math.max(L0.x, base0.x) + L0.r, Math.max(L0.y, base0.y) + L0.r)
+    hover.push(L0)
+  }
+
+  // ---- saplings: one per helper, on the ground beside the tree -----------------------------------------
+  const helpers = [...S.agents.values()], busy = helpers.filter(g => !g.end), CAP = 14, shoots = []
+  const sh = Math.min(Ht * 0.34, px(170)), sp2 = sh / (CAP + 1), halfW = W / 2 - m - rmaxLeaf * 1.5
+  helpers.forEach((g, i) => {
+    if (g.gk == null) { g.gk = []; g.gf = []; g.gid = []; g.gb = []; g.gq = 0; g.gfp = 0; g.gh = 0 }
+    for (let q = g.gq + 1; q <= g.steps; q++) {          // each new step becomes a twig; the newest takes the colour of the step now running
+      const j = (q - 1) % CAP, last = q === g.steps
+      g.gk[j] = last && g.cur ? g.cur.kind : 'other'; g.gid[j] = last && g.cur ? g.cur.id : null; g.gf[j] = false; g.gb[j] = now
+    }
+    g.gq = g.steps
+    g.gfp = g.failPulse
+    g.trail.slice(-CAP).forEach((st, i, tr) => {         // each twig is one real step: its own kind, and red if that step failed
+      const j = (g.steps - (tr.length - i)) % CAP
+      if (j >= 0) { g.gk[j] = st.kind; g.gf[j] = st.error }
+    })
+    const side = i % 2 ? 1 : -1, row = Math.min(3, Math.floor(i / 2))
+    const sx0 = cx + side * halfW * [0.86, 0.62, 0.38, 0.17][row], slotW = halfW * 0.24
+    const out = g.end ? Math.max(0, 1 - (now - g.end) / 800) : Math.min(1, (now - g.start) / 800)
+    const n = Math.min(g.steps, CAP), pulse = Math.max(0, 1 - (now - g.pulse) / 900), bad = Math.max(0, 1 - (now - g.failPulse) / 1400)
+    g.gh = smooth(g.gh, sp2 * (n + 1.2), Math.min(1, dt * 4))
+    const sw2 = wind * g.gh * 0.03, col = g.cur ? KINDS[g.cur.kind].color : LILAC
+    const stemW = px(1.6) + px(3.4) * Math.min(1, Math.log2(1 + g.steps) / Math.log2(61))     // log scale: thicker with more steps
+    const stem = []
+    for (let k = 0; k <= 6; k++) { const h = k / 6; stem.push({ x: sx0 + sw2 * h * h, y: ground - h * g.gh, w: stemW * (1 - 0.6 * h) + px(0.6) }) }
+    ctx.globalCompositeOperation = 'source-over'
+    ribbon(stem, mixRGB(BARK_LIGHT, BARK_DARK, 0.4), 0.95 * out)
+    const tipS = stem[6], r = Math.min(sp2 * 1.25, px(10)), tl = Math.min(slotW * 0.55, px(36)), newest = (g.steps - 1) % CAP
+    let x0 = tipS.x, x1 = tipS.x, y0 = tipS.y
+    for (let j = 0; j < n; j++) {
+      const hy = sp2 * (j + 1), a = hy / Math.max(1, g.gh), ax = sx0 + sw2 * a * a, ay = ground - hy
+      const tside = j % 2 ? 1 : -1, born = Math.min(1, (now - (g.gb[j] || 0)) / 700), isNew = j === newest
+      const sway = Math.sin(t * 1.3 + j * 1.7 + i) * 0.08 + wind * 0.05
+      const failed = g.gf[j], c = failed ? WITHER : KINDS[g.gk[j]] ? (g.gk[j] === 'other' && !isNew ? '#9fb0e0' : KINDS[g.gk[j]].color) : '#9fb0e0'
+      const L1 = tl * (0.4 + 0.6 * born)
+      let ang = tside < 0 ? -Math.PI + 0.9 : -0.9; ang += sway * tside
+      if (failed) ang = Math.PI / 2 + sway * 2                                  // withered: it hangs
+      const ex = ax + Math.cos(ang) * L1 * (failed ? 0.5 : 1), ey = ay + Math.sin(ang) * L1 * (failed ? 0.5 : 1)
+      ctx.globalAlpha = 0.6 * out; ctx.strokeStyle = failed ? '#7a5a52' : mixRGB(BARK_LIGHT, BARK_DARK, 0.5); ctx.lineWidth = Math.max(px(0.8), stemW * 0.25)
+      ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(ex, ey); ctx.stroke()
+      leaf(ex, ey, failed ? ang + 0.08 : ang, r * (failed ? 2.1 : 2.3) * (isNew ? 1 + 0.35 * pulse : 1), r * 0.7, c, out * (isNew ? 1 : 0.8), born)
+      if (isNew && pulse > 0) { ctx.globalCompositeOperation = 'lighter'; halo(ex, ey, r * (2 + 2 * pulse), c, 0.5 * pulse * out); ring(ex, ey, r * (1.2 + (1 - pulse) * 2.5), c, 0.8 * pulse * out, px(1.3)); ctx.globalCompositeOperation = 'source-over' }
+      if (failed && (j === newest || bad > 0)) { ctx.globalCompositeOperation = 'lighter'; ring(ex, ey, r * (1.4 + (1 - bad) * 1.8), RED, Math.max(0.35, bad) * out, px(1.4)); ctx.globalCompositeOperation = 'source-over' }
+      x0 = Math.min(x0, ex - r); x1 = Math.max(x1, ex + r); y0 = Math.min(y0, ey - r)
+      mark('twig', Math.min(ax, ex) - r, Math.min(ay, ey) - r, Math.max(ax, ex) + r, Math.max(ay, ey) + r)
+    }
+    ctx.globalCompositeOperation = 'lighter'                                    // the bud at the tip: the step now running, or lilac while it thinks
+    const live = !g.end, bud = r * (0.7 + 0.3 * (live ? 0.5 + 0.5 * Math.sin(t * 5) : 0) + 0.6 * pulse)
+    halo(tipS.x, tipS.y, bud * 3, g.cur || g.end ? col : LILAC, 0.3 * out); light(tipS.x, tipS.y, bud, g.cur || g.end ? col : LILAC, 0.9 * out)
+    if (pulse > 0) { const f = 1 - pulse, q = Math.min(1, f * 1.4); light(sx0 + sw2 * q * q * (1 - 0), ground - q * g.gh, Math.max(px(3), stemW), col, 0.9 * pulse * out) }   // light climbs the stem on a new step
+    ctx.globalCompositeOperation = 'source-over'
+    mark('sapling ' + g.label, x0 - r, y0 - bud * 3, x1 + r, ground + px(2))
+    shoots.push({ g, x: sx0, top: y0 - bud * 1.5, out, slotW })
+  })
+
+  // ---- light running from the root up to the leaf on screen ---------------------------------------------------
+  ctx.globalCompositeOperation = 'lighter'
+  const base = ground
+  halo(trunk[0].x, base, gw * 2.6, '#8ea0d0', 0.08 + 0.05 * beat)                      // the foot of the tree breathes
+  if (route && route.length > 1) {
+    ctx.globalAlpha = 0.22; ctx.strokeStyle = color; ctx.lineWidth = Math.max(px(1.2), gw * 0.18); ctx.lineJoin = 'round'
+    ctx.beginPath(); ctx.moveTo(route[0].x, route[0].y); for (let k = 1; k < route.length; k++) ctx.lineTo(route[k].x, route[k].y); ctx.stroke()
+    const total = pathLen(route), age = item ? (now - S.active.since) / 1000 : t
+    const reach = item ? Math.min(1, age / 0.8) : 1                                    // the light climbs as the action starts
+    for (let j = 0; j < 7; j++) {
+      const f = ((age * 0.45 + j / 7) % 1) * reach
+      const p = pathAt(route, f * total)
+      const fade = Math.sin(((f / Math.max(0.001, reach)) % 1) * Math.PI)
+      light(p.x, p.y, Math.max(px(3), rmaxLeaf * 0.55), color, 0.9 * fade)
+      light(p.x, p.y, Math.max(px(1.5), rmaxLeaf * 0.22), '#ffffff', 0.9 * fade)
+    }
+    if (item && target) {
+      const ex = target.x, ey = target.y
+      halo(ex, ey, rmaxLeaf * (2.8 + 0.6 * beat), color, 0.35)
+      light(ex, ey, rmaxLeaf * 0.9, '#ffffff', 0.55 + 0.3 * beat)
+    }
+  }
+  for (const r of roots) {                                                                // root tips glow in the colour of how the file was used
+    const tip = r.pts[r.pts.length - 1], on = rootOf === r
+    light(tip.x, tip.y, px(4) + (on ? px(5) * beat : 0), r.f.edits > r.f.reads ? KINDS.edit.color : KINDS.read.color, on ? 1 : 0.55)
+  }
+  for (const rp of S.ripples) {                                                          // an action has just finished
+    const age = (now - rp.start) / 1100, L0 = !rp.item.pseudo && byId.get(rp.item.id)
+    if (L0) ring(L0.x, L0.y, rmaxLeaf * (1 + age * 2.5), rp.item.error ? RED : KINDS[rp.item.kind].color, (1 - age) * 0.7, px(1.5))
+  }
+
+  // ---- words ------------------------------------------------------------------------------------------------------
+  ctx.globalCompositeOperation = 'source-over'
+  const taken = []
+  const caption = item ? (item.kind === 'you' ? item.label : `${KINDS[item.kind].verb} ${item.label}`) : thinking ? 'Thinking' : busy.length ? `Waiting on ${busy.length} helper${busy.length === 1 ? '' : 's'}` : 'Idle'
+  const co = { size: tiny ? 12.5 : 17, weight: 600, maxWidth: W - 2 * m }
+  const capY = rootsBottom + capH * 0.5
+  const capBox = box(caption, cx, capY, co)
+  draw(capBox, !item && !thinking && busy.length ? KINDS.agent.color : color, 1, co); taken.push(capBox)
+  if (statsH) {
+    const turn = S.turn || S.turns[S.turns.length - 1]
+    const sum = turn ? Stage.summary(turn) : null
+    let nAct = 0, nFail = 0
+    for (const tn of S.turns) { nAct += tn.actions.length; for (const a of tn.actions) if (a.error) nFail++ }
+    const parts = [
+      S.turns.length && `${S.turns.length} turn${S.turns.length === 1 ? '' : 's'}`,
+      nAct && `${nAct} leaves`,
+      nFail ? `${nFail} withered` : null,
+      busy.length ? `${busy.length} helper${busy.length === 1 ? '' : 's'}, ${busy.reduce((n, g) => n + g.steps, 0)} steps` : null,
+      S.ctx ? `trunk = context ${Math.round(cs.share * 100)}%` : null,
+      turn && `turn ${Stage.clock(sum.ms)}`,
+    ].filter(Boolean)
+    const so = { size: 12 }
+    ctx.font = font(12)
+    while (parts.length > 1 && ctx.measureText(parts.join('   ·   ')).width > W - 2 * m) parts.pop()
+    const sb = box(parts.join('   ·   '), cx, H - m - statsH * 0.5, so)
+    draw(sb, '#9aa8cc', 0.9, so); taken.push(sb)
+  }
+  if (!tiny && Stage.settings.labels !== 'off') {
+    // helpers: name and step count above the sapling, in full mode what it is doing now above that
+    ctx.shadowColor = Stage.background(); ctx.shadowBlur = px(6)        // helper words stay readable over leaves and branches
+    for (const h of shoots) {
+      if (h.out < 0.5) continue
+      const brief = mode !== 'full' || Stage.settings.labels === 'short'
+      const o = { size: 11.5, maxWidth: Math.min(px(brief ? 150 : 250), W * (brief ? 0.45 : 0.6)) }
+      let ok = false
+      for (const dy of [0, 2.6, 5.2, -1]) {
+        const y = h.top - px(12) - dy * px(7.5) * (brief ? 1 : 1.2) + (dy < 0 ? px(24) : 0)
+        const lb = box(Stage.agentTag(h.g, { ...o, weight: 600 }), h.x, y, { ...o, weight: 600 })
+        const nb = brief ? null : box(Stage.agentNow(h.g), h.x, y - px(15), o)
+        if (taken.some(k => overlaps(k, lb) || (nb && overlaps(k, nb)))) continue
+        taken.push(lb); draw(lb, KINDS.agent.color, 0.95, { ...o, weight: 600 })
+        if (nb) { taken.push(nb); draw(nb, h.g.cur ? KINDS[h.g.cur.kind].color : '#a9b4d6', 0.95, o) }
+        ok = true; break
+      }
+      if (!ok) Stage.agentPlate(h.g, h.x, h.top, px(6), taken)       // no clear spot: at least its step count
+    }
+    ctx.shadowBlur = 0
+    // the real name of the leaf that is opening now
+    if (item && target && !item.pseudo) {
+      const lo = { size: 13.5, weight: 600, maxWidth: Math.min(px(200), W * 0.45) }
+      const side = target.x < cx ? -1 : 1
+      for (const dy of [-1, 1]) {
+        const b0 = box(item.label, target.x + side * (lo.maxWidth * 0.0), target.y + dy * (rmaxLeaf * 3.4), lo)
+        const bx = side < 0 ? Math.max(b0.w / 2 + G.m, target.x - b0.w * 0.1) : Math.min(W - G.m - b0.w / 2, target.x + b0.w * 0.1)
+        const b = box(item.label, bx, target.y + dy * rmaxLeaf * 3.4, lo)
+        if (taken.some(k => overlaps(k, b))) continue
+        taken.push(b); draw(b, '#ffffff', 1, lo); break
+      }
+    }
+    // roots carry the names of their files
+    if (mode === 'full' && Stage.settings.labels === 'full') for (const r of roots) {
+      const tip = r.pts[r.pts.length - 1], lo = { size: 11, maxWidth: Math.min(px(130), W * 0.22) }
+      const w0 = box(r.f.name, 0, tip.y, lo).w
+      const b = box(r.f.name, tip.x + r.side * (w0 / 2 + px(8)), Math.min(rootsBottom - px(7), tip.y), lo)
+      if (b.y1 > rootsBottom || taken.some(k => overlaps(k, b))) continue
+      taken.push(b); draw(b, rootOf === r ? '#ffffff' : '#a9b6d9', rootOf === r ? 1 : 0.7, lo)
+    }
+  }
+
+  // point at a leaf to read it
+  if (!tiny && mouse.x >= 0) {
+    let best = null, bd = 1e18
+    for (const L0 of hover) { const d = Math.hypot(L0.x - mouse.x, L0.y - mouse.y); if (d < bd && d < L0.ext + px(8)) { bd = d; best = L0 } }
+    if (best) {
+      const ac = best.ac, text = `${KINDS[ac.kind].verb} ${ac.label}  ·  ${best.secs < 10 ? best.secs.toFixed(1) : Math.round(best.secs)}s${ac.error ? '  ·  failed' : ''}  ·  turn ${best.b.tn.n}`
+      const to = { size: 12, maxWidth: W - 2 * m - px(20) }
+      const b = box(text, best.x, best.y - best.ext - px(16), to)
+      ctx.globalAlpha = 0.95; ctx.fillStyle = '#141a2c'
+      const bx = Math.max(m, b.x0 - px(9)), bw = Math.min(W - m - bx, b.w + px(18))
+      ctx.fillRect(bx, b.y0 - px(4), bw, b.h + px(8))
+      mark('tip', bx, b.y0 - px(4), bx + bw, b.y1 + px(4))
+      draw(b, '#e8ecf5', 1, to)
+    }
+  }
+  ctx.globalAlpha = 1
+})
+</script></body></html>

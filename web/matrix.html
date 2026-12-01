@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Code Rain</title>
+<style>html,body{margin:0;height:100%;background:#070912;overflow:hidden}canvas{display:block;width:100vw;height:100vh}</style>
+</head><body><canvas id="view"></canvas>
+<script src="stage.js"></script>
+<script>
+// Code Rain. The rain is made of the real session; nothing in it is invented.
+//   a column     one real string: an action's label (file, command, search), or a line
+//                you asked / Claude said. Its colour is the kind of work, red if it failed.
+//   brightest    the action on screen: it restarts from the top the moment it is shown
+//   the others   newest first: the older an action, the dimmer and slower its column,
+//                so the density of the rain is the amount of real work done
+//   drizzle      when nothing is happening only the most recent columns keep falling
+//   helper lane  each running helper (sub-agent) gets a lane at the right, tinted with the helper
+//                colour. A new column falls in it for every real step it takes (its label, in the
+//                colour of that kind of step; red if that step failed). More steps = more columns
+//                in the lane and a longer lit bar on the ground under it (log scale). Its name and
+//                step count sit at the top of the lane.
+//   the ground   the lit part of the ground line is how full the context is; the rain
+//                lands on it and a glow marks each landing
+const { KINDS, S, G, px, font, mark, box, draw, overlaps, light, hash } = Stage
+const ctx = Stage.mount(document.getElementById('view'))
+Stage.chrome('matrix')
+Stage.connect()
+
+const RED = '#ff5a5a', LILAC = '#b98cff'
+const MONO = (size, w) => `${w} ${Math.round(size)}px ui-monospace, "DejaVu Sans Mono", "Ubuntu Mono", Menlo, Consolas, monospace`
+const TEXT_COLOR = { prompt: '#dfe6ff', text: '#9fb2e6', done: '#9fb2e6' }
+
+// the demo feed has no spoken lines, so give it a few to show how they fall
+if (Stage.isDemo && !S.texts.length) {
+  const n = Date.now()
+  S.texts.push({ kind: 'prompt', text: 'make the visuals feel alive', t: n - 52000 },
+    { kind: 'text', text: 'I will read the plan first', t: n - 36000 },
+    { kind: 'done', text: 'All checks pass', t: n - 20000 })
+}
+
+const drops = new Map()          // key -> one falling column
+let lastActive = null, dens = 1, energy = 0, slotsF = 0, born = 0, lastW = 0, bandF = 0
+
+/** The strings that may fall: recent actions and spoken lines, newest first. */
+function candidates(cap, item) {
+  const list = []
+  outer: for (let i = S.turns.length - 1; i >= 0; i--) {
+    const acts = S.turns[i].actions
+    for (let j = acts.length - 1; j >= 0; j--) {
+      const a = acts[j]
+      if (list.length >= cap) break outer
+      list.push({ key: a.id, t: a.start, text: a.label, color: a.error ? RED : KINDS[a.kind].color, error: a.error, running: !a.end })
+    }
+  }
+  for (const s of S.texts.slice(-Math.max(2, Math.round(cap / 4)))) {
+    list.push({ key: 'say' + s.kind + s.t, t: s.t, text: s.text, color: TEXT_COLOR[s.kind] || '#9fb2e6', say: true, kind: s.kind })
+  }
+  list.sort((a, b) => b.t - a.t)
+  list.length = Math.min(list.length, cap)
+  // the action on screen is always first, and so is the line it stands for
+  let want = null
+  if (item && !item.pseudo) want = item.id
+  else if (item) { const k = item.pseudo === 'request' ? ['prompt'] : ['done', 'text']; const s = [...S.texts].reverse().find(x => k.includes(x.kind)); if (s) want = 'say' + s.kind + s.t }
+  const at = list.findIndex(c => c.key === want)
+  if (at > 0) list.unshift(list.splice(at, 1)[0])
+  else if (at < 0 && want && item && !item.pseudo) list.unshift({ key: item.id, t: item.start, text: item.label, color: item.error ? RED : KINDS[item.kind].color, error: item.error, running: !item.end })
+  list.active = at >= 0 || (item && !item.pseudo) ? want : null
+  return list
+}
+
+Stage.run(({ now, t, dt }) => {
+  const { W, H, m, mode } = G
+  const item = S.active && S.active.item
+  const working = Stage.working(), thinking = working && !item
+  const tiny = mode === 'tiny'
+  const color = item ? (item.error ? RED : KINDS[item.kind] ? KINDS[item.kind].color : '#dfe6ff') : thinking ? LILAC : '#7f8fb8'
+  energy += ((item || thinking ? 1 : 0) - energy) * Math.min(1, dt * 3)
+  dens += ((item || working ? 1 : 0.28) - dens) * Math.min(1, dt * 1.2)    // idle thins the rain to a drizzle
+  const beat = 0.5 + 0.5 * Math.sin(t * (energy > 0.5 ? 4.2 : 1.3))
+
+  // ---- layout: all shares of the panel -------------------------------------------------
+  const capH = px(tiny ? 18 : 26)
+  const statsH = mode === 'full' && Stage.settings.numbers === 'on' ? px(20) : 0
+  const top = m + (tiny ? 0 : px(30))
+  const ground = H - m - capH - statsH - px(8)
+  const regionH = Math.max(px(40), ground - top)
+  const cssMin = Math.min(W, H) / G.DPR
+  const fs = px(Math.max(tiny ? 9 : 10, Math.min(15, cssMin / 36)))
+  const lh = fs * 1.22, colW = fs * 1.9
+  // helpers: a band at the right of the panel, shared out evenly between the running helpers
+  const helpers = [...S.agents.values()], busy = helpers.filter(g => !g.end)
+  const bandWant = helpers.length ? Math.min(helpers.length * colW * 3, (W - 2 * m) * 0.45) : 0
+  bandF += (bandWant - bandF) * (Stage.isCheck ? 1 : Math.min(1, dt * 2.5))
+  const bandW = bandF < 1 ? 0 : bandF, mainW = W - 2 * m - bandW
+  const maxSlots = Math.max(2, Math.floor(mainW / colW))
+  const cap = Math.max(2, Math.floor(maxSlots * 0.8))
+  const list = candidates(cap, item)
+  const wantSlots = Math.max(6, Math.min(maxSlots, Math.round(Math.min(list.length, cap) * 1.6 + 2)))
+  slotsF = slotsF ? slotsF + (wantSlots - slotsF) * Math.min(1, dt * 0.8) : wantSlots   // few columns spread out, many pack close
+  let slots = Math.max(2, Math.min(maxSlots, Math.round(slotsF)))
+  if (W !== lastW) { lastW = W; slotsF = wantSlots; slots = wantSlots; for (const d of drops.values()) { d.slot = -1; d.x = null } }   // a new panel size: lay the columns out afresh
+  const pitch = mainW / slots, left = m
+  const slotX = s => left + (s + 0.5) * pitch
+  const rows = Math.max(3, Math.floor(regionH / lh) - 1)
+
+  // ---- which real strings fall --------------------------------------------------------
+  const seen = new Set()
+  list.forEach((c, i) => {
+    seen.add(c.key)
+    let d = drops.get(c.key)
+    if (!d) {
+      const maxChars = Math.max(6, Math.min(44, rows - 1))
+      const text = Stage.clip(c.text, maxChars)
+      let chars = [...text]
+      const unit = chars.length
+      while (chars.length < Math.min(rows + 4, 60) && unit) chars = chars.concat([' ', ' '], [...text])   // the string repeats above itself
+      d = { key: c.key, chars, unit, slot: -1, a: now - c.t < 4000 ? 0 : 1, y: 0, rank: i, fresh: now - c.t < 4000 }
+      d.y = d.fresh ? top : top + hash(c.key) * (regionH + d.chars.length * lh) - d.chars.length * lh * 0.5
+      drops.set(c.key, d)
+    }
+    Object.assign(d, { rank: i, color: c.color, error: c.error, running: c.running, want: true })
+  })
+  const activeKey = list.active
+  if (activeKey !== lastActive) { const d = drops.get(activeKey); if (d && activeKey) d.y = top; lastActive = activeKey }
+  for (const [k, d] of drops) if (!seen.has(k)) d.want = false
+
+  // slots: each column keeps its own, never shared
+  const used = new Set()
+  for (const d of drops.values()) if (d.slot >= 0 && d.slot < slots && !used.has(d.slot)) used.add(d.slot); else d.slot = -1
+  for (const d of drops.values()) if (d.slot < 0) {
+    let s = Math.floor(((born++ * 0.618034) % 1) * slots)
+    for (let k = 0; k < slots && used.has(s); k++) s = (s + 1) % slots
+    d.slot = s; used.add(s)
+  }
+
+  // ---- move and draw -------------------------------------------------------------------
+  ctx.save()
+  ctx.beginPath(); ctx.rect(0, top, W, ground - top); ctx.clip()
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
+  const heads = []
+  for (const d of drops.values()) {
+    const isActive = d.key === activeKey
+    const vis = d.want && (isActive || d.rank < Math.max(3, cap * dens)) ? 1 : 0
+    d.a += (vis - d.a) * Math.min(1, dt * 2.2)
+    if (!d.want && d.a < 0.01) { drops.delete(d.key); continue }
+    const rate = isActive ? 5.5 : 2.2 + 3.6 * Math.exp(-d.rank / 7)
+    d.y += lh * rate * (0.85 + 0.3 * hash(d.key + 's')) * (0.55 + 0.45 * dens) * dt
+    const n = d.chars.length
+    if (d.y - (n - 1) * lh > ground) d.y = top                      // lands, then falls again
+    d.x = d.x == null ? slotX(d.slot) : d.x + (slotX(d.slot) - d.x) * Math.min(1, dt * 3)      // columns glide to their slot
+    const x = d.x
+    const base = isActive ? 1 : 0.32 + 0.5 * Math.exp(-d.rank / 9)
+    const L = isActive ? 60 : d.unit * 2.4 + 6                       // how long the brightness trails behind the head
+    const flick = d.error ? 0.85 + 0.15 * Math.sin(t * 9 + hash(d.key) * 20) : 1
+    ctx.font = MONO(isActive ? fs * 1.2 : fs, isActive ? 700 : 500)
+    ctx.fillStyle = d.color
+    for (let i = n - 1; i >= 0; i--) {
+      const cy = d.y - (n - 1 - i) * lh
+      if (cy < top - lh) break
+      if (cy > ground + lh) continue
+      const ch = d.chars[i]
+      if (ch === ' ') continue
+      const dist = n - 1 - i
+      const edge = Math.max(0, Math.min(1, (cy - top) / (lh * 2.2), (ground - cy) / (lh * 1.2) + 0.4))
+      const al = Math.min(1, d.a * base * flick * (0.2 + 0.8 * Math.exp(-dist / L)) * edge)
+      if (al < 0.02) continue
+      ctx.globalAlpha = al
+      ctx.fillStyle = dist === 0 ? '#ffffff' : d.color
+      ctx.fillText(ch, x, cy)
+    }
+    mark('column ' + d.chars.slice(0, 6).join(''), x - colW / 2, top, x + colW / 2, ground)
+    if (d.y > top && d.y < ground + lh * 3) heads.push({ d, x, y: Math.min(d.y, ground), isActive, base, flick })
+  }
+  ctx.restore()
+
+  // ---- soft light on the leading characters, and where the rain meets the ground -----------
+  ctx.globalCompositeOperation = 'lighter'
+  for (const h of heads) {
+    const d = h.d, pulse = d.running ? 0.75 + 0.25 * beat : 1
+    const out = Math.max(0, 1 - (h.d.y - ground) / (lh * 4))
+    if (h.isActive) {                                              // a faint beam behind the brightest column
+      const len = Math.min(h.y - top, lh * 22)
+      const g = ctx.createLinearGradient(0, h.y - len, 0, h.y)
+      g.addColorStop(0, d.color + '00'); g.addColorStop(1, d.color + '3a')
+      ctx.globalAlpha = d.a * out; ctx.fillStyle = g
+      ctx.fillRect(h.x - colW * 0.55, h.y - len, colW * 1.1, len)
+    }
+    light(h.x, h.y, fs * (h.isActive ? 1.9 : 1.1), d.color, (h.isActive ? 0.55 : 0.32) * d.a * h.base * h.flick * pulse * out)
+    if (h.y >= ground - lh * 0.5) light(h.x, ground, fs * (h.isActive ? 3.2 : 2.2), d.color, 0.55 * d.a * h.base * out)
+  }
+
+  // thinking: a few lilac sparks drift down between the columns
+  if (thinking) for (let k = 0; k < 7; k++) {
+    const f = (t * 0.16 + k / 7) % 1
+    const cyc = Math.floor(t * 0.16 + k / 7), x = left + colW * (1 + Math.floor(((k * 0.618 + cyc * 0.37) % 1) * (slots - 1)))   // between two columns
+    const y = top + f * (ground - top)
+    light(x, y, fs * 1.4, LILAC, 0.8 * Math.sin(f * Math.PI))
+    light(x, y, fs * 0.5, '#ffffff', 0.7 * Math.sin(f * Math.PI))
+  }
+
+  // ---- helper lanes: a column falls for each real step a helper takes --------------------------
+  ctx.globalCompositeOperation = 'source-over'
+  const lanes = []
+  if (helpers.length) {
+    const lw = bandW / helpers.length, bx = m + mainW
+    ctx.globalAlpha = 0.3; ctx.strokeStyle = KINDS.agent.color; ctx.lineWidth = px(1); ctx.setLineDash([px(2), px(4)])
+    ctx.beginPath(); ctx.moveTo(bx, top); ctx.lineTo(bx, ground); ctx.stroke(); ctx.setLineDash([])      // the edge of the helper band
+    helpers.forEach((g, hi) => {
+      const out = g.end ? Math.max(0, 1 - (now - g.end) / 800) : Math.min(1, (now - g.start) / 800)
+      const mx = g.mx = g.mx || { cols: [], pulse: 0, fail: 0, n: 0 }
+      const x0 = bx + hi * lw, ncols = Math.max(1, Math.min(Math.floor(lw / colW), 1 + Math.floor(Math.log2(1 + g.steps))))
+      const logs = Math.min(1, Math.log2(1 + g.steps) / 6)
+      const pulse = Math.max(0, 1 - (now - g.pulse) / 900), bad = Math.max(0, 1 - (now - g.failPulse) / 1400)
+      if (g.pulse !== mx.pulse) {                                   // a new step: a new column starts to fall
+        mx.pulse = g.pulse
+        if (g.cur) {
+          const text = Stage.clip(g.cur.label, Math.max(6, Math.min(20, rows - 2)))
+          mx.cols.push({ chars: [...text], born: g.pulse, y: top, slot: mx.n++ % ncols, color: KINDS[g.cur.kind].color, fail: false, a: 1, st: g.cur })
+          if (mx.cols.length > 8) mx.cols.shift()
+        }
+      }
+      for (const c of mx.cols) c.fail = !!(c.st && c.st.error)        // the column of a step that failed turns red
+      // lane tint: stronger with each new step
+      const lg = ctx.createLinearGradient(0, top, 0, ground)
+      lg.addColorStop(0, KINDS.agent.color + '00'); lg.addColorStop(1, KINDS.agent.color + (pulse > 0.5 ? '30' : '1a'))
+      ctx.globalAlpha = out; ctx.fillStyle = lg; ctx.fillRect(x0 + px(2), top, lw - px(4), ground - top)
+      ctx.save(); ctx.beginPath(); ctx.rect(x0, top, lw, ground - top); ctx.clip()
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = MONO(fs, 600)
+      // its earlier steps keep falling, dimmer and slower, one after another: the lane always shows
+      // what this helper has really done, also the steps it took before this page was opened
+      const tr = g.trail
+      if (tr.length) for (let k = 0; k < ncols; k++) {
+        if (mx.cols.some(c => c.slot % ncols === k)) continue        // a fresh step has this place for now
+        const span = ground - top + 22 * lh, d = (now % 1e9) / 1000 * lh * 2.4 + hash(g.id + ':' + k) * span
+        const st = tr[(Math.floor(d / span) * ncols + k) * 7 % tr.length], y = top + d % span
+        const chars = [...Stage.clip(st.label || KINDS[st.kind].verb, Math.max(6, Math.min(20, rows - 2)))], n = chars.length
+        const x = x0 + (k + 0.5) * lw / ncols
+        ctx.fillStyle = st.error ? RED : KINDS[st.kind].color
+        for (let i = n - 1; i >= 0; i--) {
+          const cy = y - (n - 1 - i) * lh
+          if (cy < top - lh || cy > ground + lh || chars[i] === ' ') continue
+          ctx.globalAlpha = out * 0.5 * Math.min(1, (cy - top) / (lh * 2)) * (0.3 + 0.7 * Math.exp(-(n - 1 - i) / 7))
+          ctx.fillText(chars[i], x, cy)
+        }
+      }
+      mx.cols = mx.cols.filter(c => {
+        c.y = top + lh * 4.2 * (now - c.born) / 1000      // falls at a steady pace from the moment of the step
+        const n = c.chars.length
+        if (c.y - n * lh > ground) return false
+        const x = x0 + (c.slot + 0.5) * lw / ncols
+        for (let i = n - 1; i >= 0; i--) {
+          const cy = c.y - (n - 1 - i) * lh, dist = n - 1 - i
+          if (cy < top - lh || cy > ground + lh || c.chars[i] === ' ') continue
+          ctx.globalAlpha = out * Math.min(1, (cy - top) / (lh * 2)) * (0.25 + 0.75 * Math.exp(-dist / 7)) * (c.fail ? 0.8 + 0.2 * Math.sin(t * 9) : 1)
+          ctx.fillStyle = dist === 0 ? '#ffffff' : c.fail ? RED : c.color
+          ctx.fillText(c.chars[i], x, cy)
+        }
+        if (c.y >= ground - lh * 0.5 && c.y < ground + lh) light(x, ground, fs * 2, c.fail ? RED : c.color, 0.5 * out)   // lands on the ground
+        return true
+      })
+      ctx.restore()
+      const col = g.cur ? KINDS[g.cur.kind].color : KINDS.agent.color
+      // ground bar: how many steps in all; it flashes on a new step and goes red on a failed one
+      ctx.strokeStyle = bad > 0 ? RED : col; ctx.lineWidth = px(2.5); ctx.lineCap = 'round'
+      ctx.globalAlpha = out * (0.6 + 0.4 * pulse)
+      ctx.beginPath(); ctx.moveTo(x0 + px(5), ground); ctx.lineTo(x0 + px(5) + Math.max(px(3), (lw - px(10)) * logs), ground); ctx.stroke(); ctx.lineCap = 'butt'
+      ctx.globalCompositeOperation = 'lighter'
+      if (pulse > 0) light(x0 + lw / 2, top, lw * 0.4, col, pulse * 0.5 * out)
+      if (bad > 0) light(x0 + lw / 2, ground, lw * 0.6, RED, bad * 0.7 * out)
+      ctx.globalCompositeOperation = 'source-over'
+      mark('helper ' + g.label, x0, top, x0 + lw, ground)
+      lanes.push({ g, x0, lw, out })
+    })
+  }
+
+  // ---- the ground: lit as far as the context is full --------------------------------------
+  const cs = Stage.contextShare()
+  const gx0 = m, gx1 = W - m, gw = gx1 - gx0
+  ctx.globalCompositeOperation = 'source-over'
+  ctx.strokeStyle = '#8ea0d0'; ctx.lineWidth = px(1)
+  ctx.globalAlpha = 0.22; ctx.beginPath(); ctx.moveTo(gx0, ground); ctx.lineTo(gx1, ground); ctx.stroke()
+  for (let k = 0; k <= 4; k++) { const x = gx0 + (gw * k) / 4; ctx.globalAlpha = 0.35; ctx.beginPath(); ctx.moveTo(x, ground); ctx.lineTo(x, ground + px(4)); ctx.stroke() }
+  mark('ground', gx0, ground - px(2), gx1, ground + px(4))
+  if (S.ctx) {
+    ctx.globalCompositeOperation = 'lighter'
+    const lit = Math.max(px(3), gw * cs.share)
+    ctx.strokeStyle = cs.share > 0.8 ? '#ffb347' : color; ctx.lineWidth = px(2); ctx.lineCap = 'round'
+    ctx.globalAlpha = 0.85; ctx.beginPath(); ctx.moveTo(gx0, ground); ctx.lineTo(gx0 + lit, ground); ctx.stroke()
+    light(gx0 + lit, ground, fs * 1.8, cs.share > 0.8 ? '#ffb347' : color, 0.5 + 0.2 * beat)
+    ctx.lineCap = 'butt'
+  }
+  for (const r of S.ripples) {                                     // an action just finished
+    const age = (now - r.start) / 1100
+    const d = drops.get(r.item.id)
+    if (d && d.x != null) light(d.x, ground, fs * (2 + age * 4), r.item.error ? RED : KINDS[r.item.kind].color, (1 - age) * 0.6)
+  }
+
+  // ---- words: what is happening now, then the numbers -------------------------------------
+  ctx.globalCompositeOperation = 'source-over'
+  let y = ground + px(8) + capH * 0.5
+  const caption = item ? (item.kind === 'you' ? item.label : `${KINDS[item.kind].verb} ${item.label}`) : thinking ? 'Thinking' : busy.length ? `Waiting on ${busy.length} helper${busy.length === 1 ? '' : 's'}` : 'Idle'
+  const co = { size: tiny ? 12.5 : 17, weight: 600, maxWidth: W - 2 * m }
+  const capBox = box(caption, W / 2, y, co)
+  draw(capBox, !item && !thinking && busy.length ? KINDS.agent.color : color, 1, co)
+  // helper names: right-aligned at the top of the band, one line each (two in full mode: and what it is doing now)
+  if (!tiny && Stage.settings.labels !== 'off' && lanes.length) {
+    const brief = mode !== 'full' || Stage.settings.labels === 'short'
+    const o = { size: 11.5, weight: 600, maxWidth: Math.min(px(brief ? 170 : 300), W * 0.5) }
+    const taken = [capBox]
+    let ly = top + px(10)
+    for (const l of lanes) {
+      if (l.out < 0.5) continue
+      for (const [text, col, wt] of brief ? [[Stage.agentTag(l.g, o), KINDS.agent.color, 600]] : [[Stage.agentTag(l.g, o), KINDS.agent.color, 600], [Stage.agentNow(l.g), l.g.cur ? KINDS[l.g.cur.kind].color : '#a9b4d6', 400]]) {
+        const oo = { ...o, weight: wt }
+        const w0 = box(text, 0, 0, oo).w
+        const b = box(text, W - m - w0 / 2, ly, oo)
+        if (b.y1 > ground || taken.some(k => overlaps(k, b))) break
+        ctx.globalAlpha = 0.8; ctx.fillStyle = '#070912'; ctx.fillRect(b.x0 - px(3), b.y0, b.w + px(6), b.h)
+        taken.push(b); draw(b, col, 0.95, oo); ly += px(17)
+      }
+    }
+  }
+  if (statsH) {
+    y += capH * 0.5 + statsH * 0.5
+    const turn = S.turn || S.turns[S.turns.length - 1]
+    const sum = turn ? Stage.summary(turn) : null
+    const parts = [
+      turn && `turn ${Stage.clock(sum.ms)}`,
+      S.ctx ? `context ${Math.round(cs.share * 100)}%` : null,
+      sum && `${sum.count} action${sum.count === 1 ? '' : 's'}`,
+      sum && sum.failed ? `${sum.failed} failed` : null,
+      busy.length ? `${busy.length} helper${busy.length === 1 ? '' : 's'}, ${busy.reduce((n, g) => n + g.steps, 0)} steps` : null,
+      S.model ? S.model.replace(/^claude-/, '') : null,
+      S.out ? `${S.out >= 1000 ? (S.out / 1000).toFixed(1) + 'k' : S.out} tokens written` : null,
+    ].filter(Boolean)
+    const so = { size: 12 }
+    ctx.font = font(12)
+    while (parts.length > 1 && ctx.measureText(parts.join('   ·   ')).width > W - 2 * m) parts.pop()
+    draw(box(parts.join('   ·   '), W / 2, y, so), '#9aa8cc', 0.9, so)
+  }
+  ctx.globalAlpha = 1
+})
+</script></body></html>

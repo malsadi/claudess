@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mission Control</title>
+<style>html,body{margin:0;height:100%;background:#070912;overflow:hidden}canvas{display:block;width:100vw;height:100vh}</style>
+</head><body><canvas id="view"></canvas>
+<script src="stage.js"></script>
+<script>
+// Mission Control: one printed mission log, every number plain. Each numbered section is a
+// reading of the session, laid out by a small packer that chooses how much detail each section
+// gets from the real width and height (columns on a wide panel, fewer rows on a small one):
+//   01 NOW        the action on screen (S.active.item), its running time, a sweep while it runs
+//   02 TURN       the open turn's clock; a lane with every action at its real start and length
+//   03 CONTEXT    50 ticks = the window; filled ticks = S.ctx / limit (assumed, see Stage.contextShare)
+//   04 ACTIONS    per kind: one tick per action of this turn (red = failed), turn and session counts
+//   05 FAILURES   failed actions, this turn and in the session
+//   06 SUB-AGENTS one row per helper running now (S.agents): bar = colour of its current step, ticks = its steps, name, steps, failures, time, what it is on
+//   07 FILES      the most touched files: blue ticks = reads, orange ticks = edits
+//   08 SLOWEST    the longest actions with their real durations
+//   09 DURATIONS  histogram of every action's real duration (log bins)
+const { KINDS, S, G, px, font, mark, box, draw, overlaps, light, hash } = Stage
+const ctx = Stage.mount(document.getElementById('view'))
+Stage.chrome('control')
+Stage.connect()
+
+const ORDER = ['read', 'edit', 'run', 'find', 'web', 'agent']
+const keyOf = k => ORDER.includes(k) ? k : 'agent'
+const RED = '#ff5a5a', PALE = '#dfe6ff', GREY = '#8ea0d0', DIM = '#7f8fb8'
+const dur = ms => { const s = ms / 1000; return s < 10 ? s.toFixed(1) + 's' : s < 60 ? Math.round(s) + 's' : Stage.clock(ms) }
+const num = n => Math.round(n).toLocaleString('en-US')
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v))
+
+/** Text placed with its left or right edge at x (never wider than maxW); returns its box. */
+function put(text, x, y, align, size, weight, color, alpha, maxW) {
+  const o = { size, weight, maxWidth: Math.max(0, maxW) }
+  const b = box(String(text), x, y, o)
+  const w = b.w
+  b.x = align === 'r' ? x - w / 2 : align === 'c' ? x : x + w / 2
+  b.x0 = b.x - w / 2; b.x1 = b.x + w / 2
+  draw(b, color, alpha, o)
+  return b
+}
+
+Stage.run(({ now, t, dt }) => {
+  const { W, H, m, mode } = G
+  const u = px(1)
+  const full = mode === 'full'
+  const R = u * (full ? 16 : 14), T = u * 15, GAP = u * (full ? 14 : 10)
+  const item = S.active && S.active.item
+  const working = Stage.working()
+  const thinking = working && !item
+  const color = item ? (item.error ? RED : KINDS[item.kind].color) : thinking ? '#b98cff' : GREY
+  const share = Stage.contextShare()
+  const showNum = Stage.settings.numbers === 'on'
+  const lab = Stage.settings.labels
+  const nameOf = (s, i, p) => lab === 'off' ? p + ' ' + (i + 1) : s
+
+  // ---- the facts ------------------------------------------------------------------------------
+  const done = S.turns.filter(x => x.end)
+  const turn = S.turn || done[done.length - 1]
+  const all = []
+  const sess = {}, tcount = {}
+  let failedAll = 0
+  for (const tn of S.turns) for (const a of tn.actions) {
+    all.push(a); a.turnN = tn.n
+    const k = keyOf(a.kind); sess[k] = (sess[k] || 0) + 1
+    if (a.error) failedAll++
+  }
+  const tActs = turn ? turn.actions : []
+  let failedTurn = 0
+  for (const a of tActs) { const k = keyOf(a.kind); tcount[k] = (tcount[k] || 0) + 1; if (a.error) failedTurn++ }
+  const durOf = a => (a.end || now) - a.start
+  const failList = all.filter(a => a.error).slice(-3).reverse()
+  const files = [...S.files.values()].sort((a, b) => (b.reads + b.edits) - (a.reads + a.edits) || b.last - a.last).slice(0, 6)
+  const slow = all.slice().sort((a, b) => durOf(b) - durOf(a)).slice(0, 6)
+  const agents = [...S.agents.values()].filter(g => !g.end)
+  const elapsed = turn ? (turn.end || now) - turn.start : 0
+
+  // ---- the sections: a title, how tall each level of detail is, and how to draw it -----------------
+  const secs = []
+  const add = s => secs.push(s)
+
+  add({ id: 'now', title: 'NOW', maxL: 1, h: l => T + u * 28 + (l ? R : 0),
+    draw(x, y, w, l) {
+      const live = item && item.kind !== 'you'
+      put(live ? dur(durOf(item)) : turn && !turn.end ? 'turn open' : 'idle', x + w, y + T / 2, 'r', 11.5, 600, live ? color : DIM, 0.95, w * 0.5)
+      const o = { size: full ? 19 : 16, weight: 600, maxWidth: w }
+      const cap = item ? (item.kind === 'you' ? item.label : `${KINDS[item.kind].verb} ${item.label}`) : thinking ? 'Thinking' : agents.length ? `Waiting on ${agents.length} helper${agents.length === 1 ? '' : 's'}` : 'Idle'
+      put(cap, x, y + T + u * 12, 'l', o.size, 600, !item && !thinking && agents.length ? KINDS.agent.color : color, 1, w)
+      // a bright segment sweeps the rule under the caption while something is running
+      const ry = y + T + u * 25
+      ctx.globalAlpha = 0.16; ctx.fillStyle = GREY; ctx.fillRect(x, ry, w, u)
+      if (item || thinking) {
+        const sw = w * 0.18, sx = x + ((t * (item ? 0.45 : 0.18)) % 1) * (w + sw) - sw
+        const a0 = Math.max(x, sx), a1 = Math.min(x + w, sx + sw)
+        if (a1 > a0) { ctx.globalAlpha = 0.9; ctx.fillStyle = color; ctx.fillRect(a0, ry - u * 0.5, a1 - a0, u * 2) }
+      }
+      mark('now rule', x, ry - u, x + w, ry + u * 2)
+      if (l) {
+        const f = item && item.file && S.files.get(item.file)
+        const sub = item ? (item.pseudo === 'request' ? 'your request opens the turn' : item.pseudo === 'answer' ? 'the answer closes the turn' : f ? `${f.reads} read${f.reads === 1 ? '' : 's'} · ${f.edits} edit${f.edits === 1 ? '' : 's'} of this file` : `started ${Stage.clock(item.start - (turn ? turn.start : item.start))} into the turn`) : thinking ? 'waiting for the model' : 'no turn is open'
+        put(sub, x, y + T + u * 28 + R / 2, 'l', 11.5, 400, GREY, 0.9, w)
+      }
+    } })
+
+  add({ id: 'turn', title: 'TURN', maxL: 1, h: l => T + u * 40 + (l ? u * 26 : 0),
+    draw(x, y, w, l) {
+      put(turn ? `#${turn.n} · ${turn.end ? 'closed' : 'open'}` : '-', x + w, y + T / 2, 'r', 11.5, 600, DIM, 0.95, w * 0.5)
+      const ns = clamp(w / G.DPR * 0.17, 22, 40)
+      const nb = put(Stage.clock(elapsed), x, y + T + u * 19, 'l', ns, 300, PALE, 1, w * 0.6)
+      if (showNum) {
+        put(`${tActs.length} actions`, x + w, y + T + u * 13, 'r', 12.5, 500, PALE, 0.95, w - nb.w - u * 10)
+        put(failedTurn ? `${failedTurn} failed` : 'no failures', x + w, y + T + u * 28, 'r', 11.5, 500, failedTurn ? RED : DIM, 0.95, w - nb.w - u * 10)
+      }
+      if (l && turn) {                         // every action at its real start and length
+        const ly = y + T + u * 44, lh = u * 12, span = Math.max(1000, elapsed)
+        ctx.globalAlpha = 0.2; ctx.fillStyle = GREY; ctx.fillRect(x, ly + lh, w, u)
+        for (const a of tActs) {
+          const a0 = x + w * (a.start - turn.start) / span, a1 = Math.max(a0 + u * 2, x + w * ((a.end || now) - turn.start) / span)
+          ctx.globalAlpha = a.end ? 0.75 : 0.6 + 0.4 * Math.sin(t * 6); ctx.fillStyle = a.error ? RED : KINDS[a.kind].color
+          ctx.fillRect(a0, ly, Math.min(x + w, a1) - a0, lh)
+        }
+        mark('lane', x, ly, x + w, ly + lh + u)
+      }
+    } })
+
+  add({ id: 'ctx', title: 'CONTEXT', maxL: 2, h: l => T + u * 20 + l * R,
+    draw(x, y, w, l) {
+      const pct = Math.round(share.share * 100)
+      put(S.ctx ? pct + '%' : '-', x + w, y + T / 2, 'r', 13, 600, share.share > 0.8 ? '#ffb347' : PALE, 1, w * 0.4)
+      const by = y + T + u * 3, n = 50, pitch = w / n, filled = share.share * n
+      for (let i = 0; i < n; i++) {
+        const on = i + 0.5 <= filled
+        ctx.globalAlpha = on ? 0.95 : i % 5 === 4 ? 0.28 : 0.15
+        ctx.fillStyle = on && share.share > 0.8 ? '#ffb347' : on ? PALE : GREY
+        ctx.fillRect(x + i * pitch, by, Math.max(u, pitch * 0.6), u * (i % 5 === 4 ? 14 : 12))
+      }
+      mark('context ticks', x, by, x + w, by + u * 14)
+      if (l >= 1) put(S.ctx ? `${num(share.used)} of ${num(share.limit)} tokens · limit assumed` : 'no usage reported yet', x, y + T + u * 20 + R * 0.5, 'l', 11.5, 400, GREY, 0.95, w)
+      if (l >= 2) put(`${S.model ? S.model.replace(/^claude-/, '') : 'model unknown'} · ${num(S.out)} tokens written`, x, y + T + u * 20 + R * 1.5, 'l', 11.5, 400, GREY, 0.95, w)
+    } })
+
+  const actTickBar = (x, y, w, list, h, pitchMax) => {
+    const pitch = clamp(w / Math.max(12, list.length), u * 2.5, pitchMax), fits = Math.max(1, Math.floor(w / pitch))
+    list.slice(-fits).forEach((a, i) => {
+      ctx.globalAlpha = a.end ? 0.85 : 0.55 + 0.45 * Math.sin(t * 6); ctx.fillStyle = a.error ? RED : KINDS[a.kind].color
+      ctx.fillRect(x + i * pitch, y, Math.max(u, pitch * 0.68), h)
+    })
+    mark('ticks', x, y, x + w, y + h)
+  }
+  add({ id: 'act', title: 'ACTIONS', maxL: 1, h: l => T + (l ? R * 7 + u * 2 : R + u * 16),
+    draw(x, y, w, l) {
+      if (!l) {
+        if (showNum) put(`${tActs.length} this turn · ${all.length} in session`, x, y + T + R * 0.5, 'l', 12.5, 500, PALE, 0.95, w)
+        actTickBar(x, y + T + R + u * 2, w, tActs, u * 11, u * 6)
+        return
+      }
+      const valX = x + w, turnX = x + w - u * 44, nameW = u * 44
+      put('this turn', turnX, y + T + R * 0.5, 'r', 10.5, 500, DIM, 0.9, u * 60)
+      put('session', valX, y + T + R * 0.5, 'r', 10.5, 500, DIM, 0.9, u * 50)
+      ORDER.forEach((k, i) => {
+        const ry = y + T + R * (i + 1) + u * 2
+        ctx.globalAlpha = 1; ctx.fillStyle = KINDS[k].color; ctx.fillRect(x, ry + R * 0.28, u * 3, R * 0.44)
+        put(k, x + u * 9, ry + R * 0.5, 'l', 12, 500, PALE, 0.95, nameW)
+        const barX = x + nameW + u * 12, barW = turnX - u * 30 - barX
+        if (barW > u * 20) actTickBar(barX, ry + R * 0.2, barW, tActs.filter(a => keyOf(a.kind) === k), R * 0.6, u * 6)
+        if (showNum) {
+          put(tcount[k] || 0, turnX, ry + R * 0.5, 'r', 12.5, 600, tcount[k] ? PALE : DIM, 1, u * 30)
+          put(sess[k] || 0, valX, ry + R * 0.5, 'r', 12, 400, GREY, 0.95, u * 40)
+        }
+      })
+    } })
+
+  add({ id: 'fail', title: 'FAILURES', maxL: 1, h: l => T + R + (l ? Math.min(3, failList.length) * R : 0),
+    draw(x, y, w, l) {
+      put(failedAll ? `${failedTurn} this turn · ${failedAll} in session` : 'none so far', x, y + T + R * 0.5, 'l', 12.5, 500, failedAll ? RED : PALE, 0.95, w)
+      if (l) failList.forEach((a, i) => {
+        const ry = y + T + R * (i + 1)
+        ctx.globalAlpha = 1; ctx.fillStyle = RED; ctx.fillRect(x, ry + R * 0.3, u * 3, R * 0.4)
+        const rb = put(`turn ${a.turnN}`, x + w, ry + R * 0.5, 'r', 11, 400, DIM, 0.95, w * 0.3)
+        put(nameOf(a.label, i, 'failure'), x + u * 9, ry + R * 0.5, 'l', 11.5, 400, PALE, 0.9, rb.x0 - x - u * 14)
+      })
+    } })
+
+  // one row per helper: a bar in the colour of the step it is on (flashes on each new step, red on a failure),
+  // its name, one tick per step it has taken (colour = kind, red = a failure is counted), then plain numbers
+  // even at the lowest level of detail a running helper keeps its row (up to 3): lesser sections give way first
+  const HMAX = 6, hRow = l => l >= 2 ? R * 1.95 : R, hRows = l => Math.min(l ? HMAX : 3, agents.length)
+  add({ id: 'agents', title: 'SUB-AGENTS', maxL: 2, h: l => T + R + hRows(l) * hRow(l),
+    draw(x, y, w, l) {
+      const n = agents.length, tot = agents.reduce((a, g) => a + g.steps, 0)
+      put(n ? `${n} running · ${tot} steps` : 'none running', x, y + T + R * 0.5, 'l', 12.5, 500, n ? KINDS.agent.color : PALE, 0.95, w)
+      agents.slice(0, hRows(l)).forEach((g, i) => {
+        const ry = y + T + R + i * hRow(l), cy = ry + R * 0.5
+        const col = g.cur ? KINDS[g.cur.kind].color : KINDS.agent.color
+        const pu = Math.max(0, 1 - (now - g.pulse) / 700), fp = Math.max(0, 1 - (now - g.failPulse) / 1500)
+        ctx.globalAlpha = 0.55 + 0.45 * pu; ctx.fillStyle = fp > 0 ? RED : col; ctx.fillRect(x, ry + R * 0.12, u * 3 + u * 3 * Math.max(pu, fp), hRow(l) - R * 0.24)
+        const nums = `${g.steps} step${g.steps === 1 ? '' : 's'}`
+        const tb = put(dur(now - g.start), x + w, cy, 'r', 11.5, 600, PALE, 0.95, w * 0.2)
+        const sb = put(nums, tb.x0 - u * 8, cy, 'r', 11.5, 500, PALE, 0.95, w * 0.25)
+        const fb = g.fails ? put(`${g.fails} failed`, sb.x0 - u * 8, cy, 'r', 11.5, 600, RED, 0.95, w * 0.25) : sb
+        const nm = put(nameOf(g.label, i, 'agent'), x + u * 10, cy, 'l', 11.5, 500, PALE, 0.95, Math.max(u * 40, (fb.x0 - x) * 0.55))
+        // ticks: one per step grouped by kind, as many as fit between the name and the numbers
+        const tx = nm.x1 + u * 8, tw = fb.x0 - u * 8 - tx
+        if (tw > u * 14 && g.steps) {
+          const pitch = clamp(tw / Math.max(12, g.steps), u * 2.5, u * 5), fits = Math.max(1, Math.floor(tw / pitch))
+          const kinds = []
+          for (const k of Object.keys(g.by)) for (let q = 0; q < g.by[k]; q++) kinds.push(k)
+          kinds.slice(-fits).forEach((k, q) => {
+            ctx.globalAlpha = 0.85; ctx.fillStyle = KINDS[k] ? KINDS[k].color : PALE
+            ctx.fillRect(tx + q * pitch, cy - R * 0.25, Math.max(u, pitch * 0.68), R * 0.5)
+          })
+          mark('helper ticks', tx, cy - R * 0.25, tx + Math.min(tw, kinds.length * pitch), cy + R * 0.25)
+        }
+        if (l >= 2) put(Stage.agentNow(g), x + u * 10, cy + R * 0.95, 'l', 11.5, 400, col, 0.95, w - u * 10)
+      })
+      if (n > hRows(l)) put(`+${n - hRows(l)} more`, x + w, y + T + R * 0.5, 'r', 10.5, 400, DIM, 0.9, w * 0.3)
+    } })
+
+  const rowsOf = (n, l) => Math.max(1, Math.min(n, [2, 4, 6][l]))
+  add({ id: 'files', title: 'FILES', maxL: 2, h: l => T + R * 1.15 * rowsOf(files.length, l),
+    draw(x, y, w, l) {
+      if (!files.length) { put('no files touched yet', x, y + T + R * 0.5, 'l', 12, 400, DIM, 0.9, w); return }
+      const maxT = Math.max(...files.map(f => f.reads + f.edits))
+      files.slice(0, rowsOf(files.length, l)).forEach((f, i) => {
+        const ry = y + T + R * 1.15 * i, cy = ry + R * 0.575
+        const vb = showNum ? put(`${f.reads}r ${f.edits}e`, x + w, cy, 'r', 11.5, 500, PALE, 0.95, w * 0.3) : { x0: x + w }
+        const nameW = Math.min(w * 0.4, vb.x0 - x - u * 60)
+        const nb = put(nameOf(f.name, i, 'file'), x, cy, 'l', 12, 500, PALE, 0.95, nameW)
+        const barX = x + nameW + u * 10, barW = vb.x0 - u * 10 - barX
+        if (barW > u * 16) {
+          const pitch = clamp(barW / Math.max(8, maxT), u * 2.5, u * 7), fits = Math.floor(barW / pitch)
+          for (let k = 0; k < Math.min(fits, f.reads + f.edits); k++) {
+            const edit = k >= f.reads
+            ctx.globalAlpha = 0.9; ctx.fillStyle = edit ? KINDS.edit.color : KINDS.read.color
+            ctx.fillRect(barX + k * pitch, cy - R * 0.28, Math.max(u, pitch * 0.68), R * 0.56)
+          }
+          mark('file ticks', barX, cy - R * 0.3, barX + barW, cy + R * 0.3)
+        }
+      })
+    } })
+
+  add({ id: 'slow', title: 'SLOWEST', maxL: 2, h: l => T + R * 1.15 * rowsOf(slow.length, l),
+    draw(x, y, w, l) {
+      if (!slow.length) { put('nothing has run yet', x, y + T + R * 0.5, 'l', 12, 400, DIM, 0.9, w); return }
+      const maxD = Math.max(1, durOf(slow[0]))
+      slow.slice(0, rowsOf(slow.length, l)).forEach((a, i) => {
+        const cy = y + T + R * 1.15 * i + R * 0.575
+        const vb = showNum ? put(dur(durOf(a)), x + w, cy, 'r', 12, 600, a.end ? PALE : KINDS[a.kind].color, 1, w * 0.3) : { x0: x + w }
+        const nameW = Math.min(w * 0.42, vb.x0 - x - u * 50)
+        put(nameOf(a.label, i, 'action'), x, cy, 'l', 12, 400, PALE, 0.9, nameW)
+        const barX = x + nameW + u * 10, barW = vb.x0 - u * 10 - barX
+        if (barW > u * 16) {
+          const len = Math.max(u * 3, barW * durOf(a) / maxD)
+          ctx.globalAlpha = a.end ? 0.7 : 0.6 + 0.4 * Math.sin(t * 6); ctx.fillStyle = a.error ? RED : KINDS[a.kind].color
+          ctx.fillRect(barX, cy - u * 2, len, u * 4)
+          ctx.globalAlpha = 0.18; ctx.fillStyle = GREY; ctx.fillRect(barX, cy + u * 3, barW, u)
+          mark('slow bar', barX, cy - u * 2, barX + barW, cy + u * 4)
+        }
+      })
+    } })
+
+  const BINS = [0.5, 1, 2, 5, 10, 30, 60], BIN_NAMES = ['<.5s', '1s', '2s', '5s', '10s', '30s', '60s', '60s+']
+  add({ id: 'hist', title: 'DURATIONS', maxL: 1, h: l => T + u * (l ? 66 : 38) + u * 14,
+    draw(x, y, w, l) {
+      const counts = new Array(8).fill(0)
+      for (const a of all) { const s = durOf(a) / 1000; let k = 0; while (k < BINS.length && s >= BINS[k]) k++; counts[k]++ }
+      const mx = Math.max(1, ...counts), bh = u * (l ? 56 : 28), by = y + T + u * 4 + bh
+      const bw = w / 8
+      counts.forEach((c, i) => {
+        const hh = c ? Math.max(u * 2, bh * c / mx) : u
+        ctx.globalAlpha = c ? 0.85 : 0.25; ctx.fillStyle = i === 7 ? KINDS.edit.color : PALE
+        ctx.fillRect(x + i * bw + bw * 0.16, by - hh, bw * 0.68, hh)
+        if (showNum && c && bw > u * 14) {
+          if (hh >= bh - u * 11) put(c, x + i * bw + bw / 2, by - hh + u * 8, 'c', 10.5, 700, '#0a0e1a', 1, bw)   // tallest bar: count inside
+          else put(c, x + i * bw + bw / 2, by - hh - u * 7, 'c', 10.5, 500, PALE, 0.9, bw)
+        }
+      })
+      ctx.globalAlpha = 0.3; ctx.fillStyle = GREY; ctx.fillRect(x, by, w, u)
+      mark('histogram', x, by - bh, x + w, by + u)
+      BIN_NAMES.forEach((nm, i) => { if (bw > u * 30 || i % 2 === 0) put(nm, x + i * bw + bw / 2, by + u * 8, 'c', 9.5, 400, DIM, 0.9, bw) })
+    } })
+
+  // display order is the order above; when space is short, the last in this list go first
+  const UPGRADE = ['now', 'turn', 'ctx', 'act', 'agents', 'files', 'slow', 'fail', 'hist']
+  const top = m + (mode === 'tiny' ? 0 : px(32)), bottom = H - m
+  const colGap = u * 20
+  const C = W / u >= 700 ? clamp(Math.ceil((W - 2 * m) / (u * 620)), 1, 4) : 1
+  const cw = (W - 2 * m - colGap * (C - 1)) / C
+  const colH = Math.max(u * 40, bottom - top)
+
+  function pack(list, lv, limit) {
+    let c = 0, y = 0
+    const out = []
+    for (const s of list) {
+      const hh = s.h(lv[s.id])
+      if (hh > limit + 0.5) return null
+      if (y > 0 && y + hh > limit + 0.5) { c++; y = 0 }
+      if (c >= C) return null
+      out.push({ s, c, y }); y += hh + GAP
+    }
+    return out
+  }
+  let active = secs.slice()
+  const lv = {}
+  for (const s of secs) lv[s.id] = 0
+  while (active.length > 1 && !pack(active, lv, colH)) {          // drop the least important until the rest fit
+    const drop = UPGRADE.slice().reverse().find(id => active.some(s => s.id === id))
+    active = active.filter(s => s.id !== drop)
+  }
+  for (let more = true; more;) {                                    // then give detail round by round
+    more = false
+    for (const id of UPGRADE) {
+      const s = active.find(q => q.id === id)
+      if (!s || lv[id] >= s.maxL) continue
+      lv[id]++
+      if (pack(active, lv, colH)) more = true; else lv[id]--
+    }
+  }
+  let lo = 0, hi = colH                                             // and spread the columns evenly
+  for (let i = 0; i < 18; i++) { const mid = (lo + hi) / 2; if (pack(active, lv, mid)) hi = mid; else lo = mid }
+  const placed = pack(active, lv, hi) || pack(active, lv, colH) || []
+
+  // ---- draw ---------------------------------------------------------------------------------------
+  ctx.globalCompositeOperation = 'source-over'
+  placed.forEach(({ s, c, y }) => {
+    const x = m + c * (cw + colGap), sy = top + y, no = String(secs.indexOf(s) + 1).padStart(2, '0')
+    ctx.globalAlpha = 0.32; ctx.fillStyle = GREY; ctx.fillRect(x, sy, cw, u)        // the fine rule above each section
+    mark('rule', x, sy, x + cw, sy + u)
+    put(no, x, sy + T / 2 + u * 1, 'l', 10.5, 600, DIM, 0.85, u * 20)
+    put(s.title, x + u * 22, sy + T / 2 + u * 1, 'l', 10.5, 600, DIM, 0.95, cw * 0.6)
+    s.draw(x, sy + u * 3, cw, lv[s.id])
+    mark('section ' + s.title, x, sy, x + cw, sy + s.h(lv[s.id]))
+  })
+  if (mode !== 'tiny' && C > 1) for (let c = 1; c < C; c++) {                          // column rules
+    const x = m + c * (cw + colGap) - colGap / 2
+    ctx.globalAlpha = 0.14; ctx.fillStyle = GREY; ctx.fillRect(x, top, u, colH)
+  }
+  // a heartbeat in the corner: the panel is alive even when idle
+  if (mode !== 'tiny') {
+    const hb = 0.5 + 0.5 * Math.sin(t * (item ? 5 : 1.2))
+    ctx.globalCompositeOperation = 'lighter'
+    light(W - m - u * 6, top - u * 12, u * 6, color, 0.35 + 0.5 * hb)
+    ctx.globalCompositeOperation = 'source-over'
+  }
+})
+</script></body></html>

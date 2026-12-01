@@ -1,0 +1,469 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Code City</title>
+<style>html,body{margin:0;height:100%;background:#070912;overflow:hidden}canvas{display:block;width:100vw;height:100vh}</style>
+</head><body><canvas id="view"></canvas>
+<script src="stage.js"></script>
+<script>
+// Code City: the real folders of the session as a city at night. Every part is a reading:
+//   district plate   a folder that holds touched files, named after the folder
+//   building         a file; one window per time it was touched (read = cool blue,
+//                    edit = warm orange), four to a floor, in the order they happened,
+//                    so the building grows taller the more it is used
+//   beam + crane     the file being worked on now (S.active); its windows flicker
+//   red beacon       the last action on that file failed; it stays until a later one succeeds
+//   avenue + cars    commands: a car drives the avenue for as long as a command runs
+//   searchlight      searching / fetching / other work with no file: a drone sweeps the city
+//   drones           helpers (sub-agents) at work: bigger with each step, lit in the colour of the step they are on
+//   haze             context in use: the cloud ceiling comes down as the context fills
+//   shimmer          thinking: a slow wave of light runs through all the windows
+const { KINDS, S, G, px, font, mark, box, draw, overlaps, light, halo, ring, hash } = Stage
+const ctx = Stage.mount(document.getElementById('view'))
+Stage.chrome('city')
+Stage.connect()
+
+const RED = '#ff5a5a', WARM = KINDS.edit.color, COOL = KINDS.read.color, TAU = Math.PI * 2
+const FLOOR = 0.4, BASE = 0.6, MAXFLOOR = 14        // building height in tile units
+const bld = new Map()      // file path -> eased building state
+const dst = new Map()      // folder -> eased plate state
+const cam = { s: 0, ox: 0, oy: 0, init: false }
+let tcache = { at: 0, map: new Map() }
+
+const dirOf = p => { p = String(p).replace(/\\/g, '/'); const i = p.lastIndexOf('/'); return i < 0 ? '' : p.slice(0, i) }
+const ease = (v, to, dt, k) => v + (to - v) * (1 - Math.exp(-dt * k))
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v))
+
+/** For every file: the order it was touched in (1 = edit, 0 = read) and whether the last finished touch failed. */
+function touches(now) {
+  if (now - tcache.at < 250) return tcache.map
+  const map = new Map()
+  for (const tn of S.turns) for (const a of tn.actions) {
+    if (!a.file) continue
+    let r = map.get(a.file); if (!r) map.set(a.file, r = { seq: [], err: false })
+    r.seq.push(a.kind === 'edit' ? 1 : 0)
+    if (a.end) r.err = !!a.error
+  }
+  tcache = { at: now, map }
+  return map
+}
+
+/** Folder names: the real last folder, or two levels when two folders share a name. */
+function dirLabels(dirs) {
+  const seg = d => d.split('/').filter(Boolean), out = new Map()
+  const bases = dirs.map(d => seg(d).pop() || '')
+  dirs.forEach((d, i) => {
+    const s = seg(d)
+    out.set(d, !s.length ? '(root)' : bases.filter(b => b === bases[i]).length > 1 && s.length > 1 ? s.slice(-2).join('/') : s[s.length - 1])
+  })
+  return out
+}
+
+// iso projection: x right, y toward the viewer, z up (all in tiles, scaled by cam)
+const PX = (gx, gy) => cam.ox + (gx - gy) * cam.s
+const PY = (gx, gy, z) => cam.oy + ((gx + gy) * 0.5 - (z || 0)) * cam.s
+
+function bounds(groups, tops) {
+  let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9
+  const add = (gx, gy, z) => { const x = gx - gy, y = (gx + gy) * 0.5 - z; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y) }
+  for (const g of groups) for (const [a, b] of [[-0.25, -0.25], [g.cols + 0.25, -0.25], [g.cols + 0.25, g.rows + 0.8], [-0.25, g.rows + 0.8]]) add(g.x + a, g.y + b, 0)
+  for (const t of tops) { add(t.x, t.y, t.h + 1.0); add(t.x + 1, t.y + 1, 0) }
+  return { x0, x1, y0, y1 }
+}
+
+Stage.run(({ now, t, dt }) => {
+  const { W, H, m, mode } = G
+  const item = S.active && S.active.item
+  const working = Stage.working()
+  const thinking = working && !item
+  const color = item ? (item.error ? RED : KINDS[item.kind].color) : thinking ? '#b98cff' : '#7f8fb8'
+  const info = touches(now)
+
+  // ---- what is shown: the most recently used files, grouped by folder ----------------------
+  const cap = mode === 'full' ? 24 : mode === 'compact' ? 14 : 8
+  const pick = new Set([...S.files.values()].sort((a, b) => b.last - a.last).slice(0, cap).map(f => f.path))
+  if (item && item.file && S.files.has(item.file)) pick.add(item.file)
+  const map = new Map()
+  for (const f of S.files.values()) if (pick.has(f.path)) { const d = dirOf(f.path); if (!map.has(d)) map.set(d, []); map.get(d).push(f) }
+  const groups = [...map].map(([dir, files]) => { const cols = Math.ceil(Math.sqrt(files.length)); return { dir, files, cols, rows: Math.ceil(files.length / cols) } })
+  const names = dirLabels(groups.map(g => g.dir))
+
+  // ---- layout: the panel decides how the districts are arranged ----------------------------
+  const capH = px(mode === 'tiny' ? 18 : 26)
+  const statsH = mode === 'full' && Stage.settings.numbers === 'on' ? px(20) : 0
+  const aTop = m + (mode === 'tiny' ? 0 : px(30)), aBot = H - m - capH - statsH
+  const aL = m, aR = W - m, aW = aR - aL, aH = Math.max(10, aBot - aTop)
+  if (groups.length) {
+    const cw = Math.max(...groups.map(g => Math.max(g.cols, g.rows))) + 1.5
+    let best = null
+    for (let dc = 1; dc <= groups.length; dc++) {
+      // districts sit on a staggered lattice, so a wide panel gets a wide city and a tall one a tall city
+      groups.forEach((g, i) => {
+        const row = Math.floor(i / dc), u = (i % dc) * 2 * cw + (dc > 1 ? (row % 2) * cw : 0), v = row * cw * (dc > 1 ? 0.5 : 1)
+        g.x = v + u / 2 - g.cols / 2; g.y = v - u / 2 - g.rows / 2
+      })
+      const tops = []
+      for (const g of groups) g.files.forEach((f, k) => { const b = bld.get(f.path); tops.push({ x: g.x + (k % g.cols), y: g.y + Math.floor(k / g.cols), h: b ? b.h : BASE + FLOOR }) })
+      const bb = bounds(groups, tops)
+      const sc = Math.min(aW / (bb.x1 - bb.x0), aH / (bb.y1 - bb.y0))
+      if (!best || sc > best.s) best = { s: sc, bb, pos: groups.map(g => [g.x, g.y]) }
+    }
+    groups.forEach((g, i) => { g.x = best.pos[i][0]; g.y = best.pos[i][1] })
+    const sc = Math.min(best.s, Math.min(W, H) * 0.3)
+    const ox = (aL + aR) / 2 - ((best.bb.x0 + best.bb.x1) / 2) * sc, oy = (aTop + aBot) / 2 - ((best.bb.y0 + best.bb.y1) / 2) * sc
+    if (!cam.init) { cam.s = sc; cam.ox = ox; cam.oy = oy; cam.init = true }
+    cam.s = ease(cam.s, sc, dt, 8); cam.ox = ease(cam.ox, ox, dt, 8); cam.oy = ease(cam.oy, oy, dt, 8)
+  }
+  const s = cam.s
+
+  // eased state of plates and buildings
+  const list = []
+  for (const g of groups) {
+    let d = dst.get(g.dir)
+    if (!d) dst.set(g.dir, d = { x: g.x, y: g.y, cols: g.cols, rows: g.rows })
+    d.x = ease(d.x, g.x, dt, 5); d.y = ease(d.y, g.y, dt, 5); d.cols = ease(d.cols, g.cols, dt, 5); d.rows = ease(d.rows, g.rows, dt, 5)
+    g.d = d
+    g.files.forEach((f, k) => {
+      const r = info.get(f.path) || { seq: [], err: false }
+      const nW = Math.min(r.seq.length, MAXFLOOR * 4), fl = Math.max(1, Math.ceil(nW / 4))
+      let b = bld.get(f.path)
+      const tx = g.x + (k % g.cols), ty = g.y + Math.floor(k / g.cols)
+      if (!b) bld.set(f.path, b = { tx, ty, fl: 0.2, h: BASE, lit: 0 })
+      b.tx = ease(b.tx, tx, dt, 5); b.ty = ease(b.ty, ty, dt, 5)
+      b.fl = ease(b.fl, fl, dt, 3); b.h = BASE + b.fl * FLOOR
+      b.lit = ease(b.lit, nW, dt, 2.5)
+      list.push({ f, b, r, nW, group: g, edits: f.edits, on: !!(item && item.file === f.path) })
+    })
+  }
+  list.sort((a, b) => (a.b.tx + a.b.ty) - (b.b.tx + b.b.ty))
+
+  ctx.globalCompositeOperation = 'source-over'
+
+  // ---- haze: the cloud ceiling comes down as context fills ---------------------------------
+  const cs = Stage.contextShare()
+  if (S.ctx && mode !== 'tiny') {
+    const dep = aH * 0.5 * Math.sqrt(cs.share), y = aTop + dep
+    const gr = ctx.createLinearGradient(0, aTop, 0, y)
+    gr.addColorStop(0, 'rgba(150,165,215,0)'); gr.addColorStop(0.3, 'rgba(150,165,215,0.15)'); gr.addColorStop(1, 'rgba(150,165,215,0)')
+    ctx.globalAlpha = 0.85 + 0.15 * Math.sin(t * 0.5); ctx.fillStyle = gr; ctx.fillRect(0, aTop, W, dep)
+    mark('haze', 0, aTop, W, y)
+    if (mode === 'full' && Stage.settings.numbers === 'on') {
+      ctx.globalAlpha = 0.28; ctx.strokeStyle = cs.share > 0.8 ? '#ffb347' : '#8ea0d0'; ctx.lineWidth = px(1); ctx.setLineDash([px(3), px(6)])
+      ctx.beginPath(); ctx.moveTo(aL, y); ctx.lineTo(aR, y); ctx.stroke(); ctx.setLineDash([])
+    }
+  }
+
+  const live = []                 // drawn labels, so none overlap
+  if (!groups.length) {
+    const o = { size: 14 }
+    draw(box('An empty lot: no file touched yet', W / 2, (aTop + aBot) / 2, o), '#7f8fb8', 0.5 + 0.2 * Math.sin(t), o)
+  }
+
+  // ---- plates (folders) and the avenue --------------------------------------------------------
+  for (const g of groups) {
+    const d = g.d, x0 = d.x - 0.25, y0 = d.y - 0.25, x1 = d.x + d.cols + 0.25, y1 = d.y + d.rows + 0.25
+    ctx.beginPath(); ctx.moveTo(PX(x0, y0), PY(x0, y0)); ctx.lineTo(PX(x1, y0), PY(x1, y0)); ctx.lineTo(PX(x1, y1), PY(x1, y1)); ctx.lineTo(PX(x0, y1), PY(x0, y1)); ctx.closePath()
+    const gr = ctx.createLinearGradient(0, PY(x0, y0), 0, PY(x1, y1))
+    gr.addColorStop(0, '#0f1530'); gr.addColorStop(1, '#1a2244')
+    ctx.globalAlpha = 1; ctx.fillStyle = gr; ctx.fill()
+    ctx.globalAlpha = 0.5; ctx.strokeStyle = '#4b5a92'; ctx.lineWidth = px(1); ctx.stroke()
+    mark('plate ' + g.dir, PX(x0, y1), PY(x0, y0), PX(x1, y0), PY(x1, y1))
+  }
+  // each district has a street along its front edge, in the gap to the next district
+  const streetOf = g => { const d = g.d; return { gx0: d.x - 0.25, gx1: d.x + d.cols + 0.25, gy: d.y + d.rows + 0.52 } }
+  for (const g of groups) {
+    const st = streetOf(g), y0 = st.gy - 0.2, y1 = st.gy + 0.2
+    ctx.beginPath(); ctx.moveTo(PX(st.gx0, y0), PY(st.gx0, y0)); ctx.lineTo(PX(st.gx1, y0), PY(st.gx1, y0)); ctx.lineTo(PX(st.gx1, y1), PY(st.gx1, y1)); ctx.lineTo(PX(st.gx0, y1), PY(st.gx0, y1)); ctx.closePath()
+    ctx.globalAlpha = 1; ctx.fillStyle = '#0a0e1f'; ctx.fill()
+    ctx.globalAlpha = 0.35; ctx.strokeStyle = '#4b5a92'; ctx.lineWidth = px(1); ctx.stroke()
+    ctx.globalAlpha = 0.28; ctx.setLineDash([s * 0.2, s * 0.25]); ctx.beginPath(); ctx.moveTo(PX(st.gx0, st.gy), PY(st.gx0, st.gy)); ctx.lineTo(PX(st.gx1, st.gy), PY(st.gx1, st.gy)); ctx.stroke(); ctx.setLineDash([])
+    mark('street', PX(st.gx0, y1), PY(st.gx0, y0), PX(st.gx1, y0), PY(st.gx1, y1))
+  }
+
+  // ---- buildings, back to front -----------------------------------------------------------------
+  const spots = []                // lit window centres for the additive pass
+  let activeTop = null
+  for (const e of list) {
+    const { f, b, r, nW } = e
+    const o = 0.17, w = 0.66, x0 = b.tx + o, y0 = b.ty + o, x1 = x0 + w, y1 = y0 + w, h = b.h
+    const dom = e.edits * 2 > e.f.reads + e.f.edits ? WARM : COOL
+    const wave = thinking ? 0.18 * Math.sin(t * 3 - (b.tx + b.ty) * 0.9) : 0.05 * Math.sin(t * 0.8 + b.tx * 1.7)
+    const bx0 = PX(x0, y1), bx1 = PX(x1, y0), by0 = PY(x0, y0, h), by1 = PY(x1, y1, 0)
+    mark('building ' + f.name, bx0, by0, bx1, by1)
+
+    // light pooled on the street, and the reflection of the lower floors in the wet ground
+    const gcx = PX((x0 + x1) / 2, (y0 + y1) / 2), gcy = PY((x0 + x1) / 2, (y0 + y1) / 2)
+    ctx.globalCompositeOperation = 'lighter'
+    ctx.save(); ctx.translate(gcx, gcy); ctx.scale(1, 0.5)
+    halo(0, 0, s * (0.7 + 0.12 * Math.min(4, Math.log2(1 + nW))), dom, 0.1 + 0.05 * Math.min(4, Math.log2(1 + nW)) + (e.on ? 0.2 : 0)); ctx.restore()
+    const rh = Math.min(h, 1.15)
+    for (const face of ['L', 'R']) {
+      const a = face === 'L' ? [x0, y1, x1, y1] : [x1, y0, x1, y1]
+      ctx.beginPath(); ctx.moveTo(PX(a[0], a[1]), PY(a[0], a[1])); ctx.lineTo(PX(a[2], a[3]), PY(a[2], a[3]))
+      ctx.lineTo(PX(a[2], a[3]), PY(a[2], a[3], -rh)); ctx.lineTo(PX(a[0], a[1]), PY(a[0], a[1], -rh)); ctx.closePath()
+      const gr = ctx.createLinearGradient(0, gcy, 0, PY(x1, y1, -rh))
+      gr.addColorStop(0, dom + (face === 'L' ? '30' : '22')); gr.addColorStop(1, dom + '00')
+      ctx.globalAlpha = 1; ctx.fillStyle = gr; ctx.fill()
+    }
+    ctx.globalCompositeOperation = 'source-over'
+
+    // body: left face, right face, roof
+    const face = (pts, c0, c1) => {
+      ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath()
+      const gr = ctx.createLinearGradient(0, by1, 0, by0); gr.addColorStop(0, c0); gr.addColorStop(1, c1)
+      ctx.globalAlpha = 1; ctx.fillStyle = gr; ctx.fill()
+    }
+    face([[PX(x0, y1), PY(x0, y1)], [PX(x1, y1), PY(x1, y1)], [PX(x1, y1), PY(x1, y1, h)], [PX(x0, y1), PY(x0, y1, h)]], '#1b2243', '#0c1126')
+    face([[PX(x1, y1), PY(x1, y1)], [PX(x1, y0), PY(x1, y0)], [PX(x1, y0), PY(x1, y0, h)], [PX(x1, y1), PY(x1, y1, h)]], '#2a3360', '#141a38')
+    ctx.beginPath(); ctx.moveTo(PX(x0, y0), PY(x0, y0, h)); ctx.lineTo(PX(x1, y0), PY(x1, y0, h)); ctx.lineTo(PX(x1, y1), PY(x1, y1, h)); ctx.lineTo(PX(x0, y1), PY(x0, y1, h)); ctx.closePath()
+    ctx.globalAlpha = 1; ctx.fillStyle = '#38437a'; ctx.fill()
+    ctx.globalAlpha = 0.5; ctx.strokeStyle = e.on ? color : dom; ctx.lineWidth = px(1); ctx.stroke()
+    // lit rim on the corner nearest the viewer
+    ctx.globalAlpha = 0.35 + (e.on ? 0.4 : 0); ctx.strokeStyle = dom; ctx.lineWidth = px(1.2)
+    ctx.beginPath(); ctx.moveTo(PX(x1, y1), PY(x1, y1)); ctx.lineTo(PX(x1, y1), PY(x1, y1, h)); ctx.stroke()
+
+    // windows: one per touch, in the order they happened; the newest fades in
+    const seq = r.seq.slice(-MAXFLOOR * 4), floors = Math.ceil(b.fl - 0.05)
+    spots.length = 0
+    for (let k = 0; k < floors * 4; k++) {
+      const fi = k >> 2, slot = k & 3, z0 = 0.22 + fi * FLOOR, z1 = z0 + 0.19
+      if (z1 > h - 0.05) break
+      const u0 = (slot >> 1) ? 0.57 : 0.14, u1 = u0 + 0.29, isR = slot & 1
+      const P = (u, z) => isR ? [PX(x1, y0 + u * w), PY(x1, y0 + u * w, z)] : [PX(x0 + u * w, y1), PY(x0 + u * w, y1, z)]
+      const p = [P(u0, z0), P(u1, z0), P(u1, z1), P(u0, z1)]
+      const la = clamp(b.lit - k, 0, 1)
+      ctx.beginPath(); p.forEach((q, i) => i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])); ctx.closePath()
+      if (la <= 0 || k >= seq.length) { ctx.globalAlpha = 0.9; ctx.fillStyle = isR ? '#161d3d' : '#10162f'; ctx.fill(); continue }
+      const edit = seq[k] === 1
+      const flick = e.on ? 0.55 + 0.45 * Math.pow(Math.sin(t * (6 + (k % 3)) + k * 2.3), 2) : 0.9 + wave
+      ctx.globalAlpha = clamp(la * flick * (isR ? 1 : 0.85), 0, 1); ctx.fillStyle = edit ? '#ffc070' : '#78b2ff'; ctx.fill()
+      spots.push([(p[0][0] + p[2][0]) / 2, (p[0][1] + p[2][1]) / 2, edit, la * flick])
+    }
+    ctx.globalCompositeOperation = 'lighter'
+    for (const q of spots) {
+      if (q[2]) light(q[0], q[1], s * 0.3, WARM, 0.5 * q[3]); else light(q[0], q[1], s * 0.16, COOL, 0.3 * q[3])
+    }
+    ctx.globalCompositeOperation = 'source-over'
+    const roofX = PX((x0 + x1) / 2, (y0 + y1) / 2), roofY = PY((x0 + x1) / 2, (y0 + y1) / 2, h)
+    e.roof = { x: roofX, y: roofY, h }
+    if (e.on) activeTop = e
+
+    // a failed last action: a red warning light on the roof until a later one succeeds
+    if (r.err) {
+      const blink = 0.5 + 0.5 * Math.sin(t * 6 + hash(f.path) * 6)
+      ctx.globalAlpha = 0.9; ctx.strokeStyle = '#8a93b8'; ctx.lineWidth = px(1.2)
+      ctx.beginPath(); ctx.moveTo(roofX, roofY); ctx.lineTo(roofX, roofY - s * 0.4); ctx.stroke()
+      ctx.globalCompositeOperation = 'lighter'
+      halo(roofX, roofY - s * 0.4, s * (0.5 + 0.3 * blink), RED, 0.35 + 0.5 * blink)
+      light(roofX, roofY - s * 0.4, s * 0.12, '#ffffff', 0.5 + 0.5 * blink)
+      ctx.globalCompositeOperation = 'source-over'
+    }
+  }
+
+  // ---- the work on screen ---------------------------------------------------------------------------
+  ctx.globalCompositeOperation = 'lighter'
+  const city = { x: (aL + aR) / 2, y: (aTop + aBot) / 2 }
+  const cars = []
+  if (groups.length && S.turn && !S.turn.end) for (const a of S.turn.actions) if (a.kind === 'run' && !a.end) cars.push({ a, on: !!(item && item === a) })
+  if (groups.length && item && item.kind === 'run' && item.end) cars.push({ a: item, on: true, done: true })
+
+  if (activeTop) {                                        // a beam from the roof, and a ring on the street
+    const { x, y, h } = activeTop.roof, up = Math.max(10, y - aTop)
+    const gr = ctx.createLinearGradient(0, y, 0, y - up); gr.addColorStop(0, color + '66'); gr.addColorStop(1, color + '00')
+    ctx.globalAlpha = 0.7 + 0.3 * Math.sin(t * 5); ctx.fillStyle = gr
+    ctx.beginPath(); ctx.moveTo(x - s * 0.32, y); ctx.lineTo(x + s * 0.32, y); ctx.lineTo(x + s * 1.0, y - up); ctx.lineTo(x - s * 1.0, y - up); ctx.closePath(); ctx.fill()
+    mark('beam', x - s, y - up, x + s, y)
+    halo(x, y, s * 1.1, color, 0.55); light(x, y, s * 0.35, '#ffffff', 0.8)
+    const b = activeTop.b, gx = b.tx + 0.5, gy = b.ty + 0.5
+    for (let k = 0; k < 2; k++) {
+      const age = (t * 0.7 + k * 0.5) % 1
+      ctx.save(); ctx.translate(PX(gx, gy), PY(gx, gy)); ctx.scale(1, 0.5); ring(0, 0, s * (0.5 + age * 1.0), color, (1 - age) * 0.6, px(1.6)); ctx.restore()
+    }
+    if (item.kind === 'read') {                          // a scan line climbs the building
+      const z = h * (0.5 + 0.5 * Math.sin(t * 2.2)), o = 0.17, w = 0.66, x0 = b.tx + o, y0 = b.ty + o, x1 = x0 + w, y1 = y0 + w
+      ctx.globalAlpha = 0.85; ctx.strokeStyle = COOL; ctx.lineWidth = px(2)
+      ctx.beginPath(); ctx.moveTo(PX(x0, y1), PY(x0, y1, z)); ctx.lineTo(PX(x1, y1), PY(x1, y1, z)); ctx.lineTo(PX(x1, y0), PY(x1, y0, z)); ctx.stroke()
+    } else if (item.kind === 'edit') {                   // welding sparks on the roof
+      for (let k = 0; k < 9; k++) {
+        const ph = (t * 1.6 + hash('sp' + k)) % 1, a = hash('a' + k) * TAU
+        light(x + Math.cos(a) * s * 0.3 * ph, y - ph * s * 0.7 + ph * ph * s * 0.6, s * 0.09, '#ffd9a0', 1 - ph)
+      }
+    }
+  }
+
+  // commands: a car drives the avenue for as long as it runs
+  cars.forEach((c, i) => {
+    const sec = ((c.done ? c.a.end : Date.now()) - c.a.start) / 1000, f = (sec * 0.2 + i * 0.33) % 1
+    const st = streetOf(groups[i % groups.length]), gx = st.gx0 + (st.gx1 - st.gx0) * f, x = PX(gx, st.gy), y = PY(gx, st.gy)
+    const col = c.a.error ? RED : KINDS.run.color
+    halo(x, y, s * 1.3, col, c.on ? 0.5 : 0.25)
+    for (let k = 1; k <= 7; k++) light(x - k * s * 0.17, y - k * s * 0.085, s * 0.14, col, 0.5 * (1 - k / 8))
+    light(x, y, s * 0.2, '#ffffff', 0.9)
+    c.x = x; c.y = y
+    mark('car', x - s, y - s, x + s, y + s * 0.5)
+  })
+
+  // other work with no file (search, fetch, tools, your request): a searchlight drone sweeps the city
+  let drone = null
+  if (item && !activeTop && item.kind !== 'run') {
+    const k = KINDS[item.kind], sweep = Math.sin(t * 0.9)
+    const x = clamp(city.x + sweep * aW * 0.28, aL + s, aR - s), y = aTop + s * 1.1
+    const tx = x + Math.cos(t * 0.9) * s * 1.5, ty = city.y + Math.sin(t * 0.7) * s * 0.9
+    const gr = ctx.createLinearGradient(x, y, tx, ty); gr.addColorStop(0, color + '77'); gr.addColorStop(1, color + '08')
+    ctx.globalAlpha = 0.85; ctx.fillStyle = gr
+    ctx.beginPath(); ctx.moveTo(x - s * 0.08, y); ctx.lineTo(x + s * 0.08, y); ctx.lineTo(tx + s * 1.0, ty); ctx.lineTo(tx - s * 1.0, ty); ctx.closePath(); ctx.fill()
+    halo(x, y, s * 0.9, color, 0.6); light(x, y, s * 0.28, '#ffffff', 1)
+    halo(tx, ty, s * 1.1, color, 0.3)
+    drone = { x, y }
+  }
+  if (thinking) {                                         // thinking: pulses roll through the whole city
+    for (let k = 0; k < 2; k++) {
+      const age = (t * 0.35 + k * 0.5) % 1
+      ctx.save(); ctx.translate(city.x, city.y); ctx.scale(1, 0.5)
+      ring(0, 0, age * Math.min(aW, aH * 2) * 0.5, color, (1 - age) * 0.35, px(2)); ctx.restore()
+    }
+  }
+  // helpers (sub-agents): drones that circle above the city, each hanging a light over the city
+  //   body size = steps taken (log scale); light and beam colour = the kind of step it is on now;
+  //   the bar under it = the mix of work so far; a ring spreads on every new step (red when one failed)
+  const helpers = [], hl = [...S.agents.values()]
+  const hs = Math.min(s, Math.min(G.W, G.H) * 0.045)             // a drone keeps its size when the city is only a few big buildings
+  hl.forEach((g, ai) => {
+    const out = g.end ? Math.max(0, 1 - (now - g.end) / 800) : Math.min(1, (now - g.start) / 800)
+    const lane = (ai + 0.5) / hl.length                                         // side by side across the sky, however many there are
+    g.cu = g.cu ? ease(g.cu, lane, dt, 2) : lane
+    g.cn = ease(g.cn || 0, Math.min(1, Math.log2(1 + g.steps) / 6), dt, 3)
+    const col = g.cur ? KINDS[g.cur.kind].color : KINDS.agent.color
+    const pulse = Math.max(0, 1 - (now - g.pulse) / 900), bad = Math.max(0, 1 - (now - g.failPulse) / 1400)
+    const ds = hs * (0.22 + 0.32 * g.cn) * (0.4 + 0.6 * out)
+    const x = aL + hs * 1.2 + (aR - aL - hs * 2.4) * g.cu + Math.sin(t * 0.5 + hash(g.id) * 9) * hs * 0.2, y = aTop + hs * 0.9 + (ai % 3) * hs * 0.55 + Math.sin(t * 0.8 + hash(g.id) * 6) * hs * 0.12
+    const gx = x * 0.5 + city.x * 0.5, gy = city.y
+    ctx.globalAlpha = 0.5 * out; ctx.strokeStyle = col; ctx.lineWidth = px(1); ctx.setLineDash([px(2), px(4)])
+    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(gx, gy); ctx.stroke(); ctx.setLineDash([])
+    if (g.cur && !g.end) light(x + (gx - x) * ((t * 0.8 + hash(g.id)) % 1), y + (gy - y) * ((t * 0.8 + hash(g.id)) % 1), px(2), col, 0.9 * out)
+    ctx.save(); ctx.translate(gx, gy); ctx.scale(1, 0.5)            // the light on the ground, and the rings of new steps
+    halo(0, 0, hs * (0.9 + 0.3 * g.cn + 0.5 * pulse), col, (0.45 + 0.3 * pulse) * out)
+    if (pulse > 0) ring(0, 0, hs * (0.4 + (1 - pulse) * 1.1), col, pulse * 0.8 * out, px(2))
+    if (bad > 0) ring(0, 0, hs * (0.5 + (1 - bad) * 1.3), RED, bad * out, px(2.5))
+    ctx.restore()
+    halo(x, y, ds * 3 + hs * 0.2 * pulse, col, (0.5 + 0.3 * pulse) * out); light(x, y, ds, col, out); light(x, y, ds * 0.45, '#ffffff', (0.7 + 0.3 * pulse) * out)
+    ctx.strokeStyle = '#c9b6ff'; ctx.lineWidth = px(1.4); ctx.lineCap = 'round'; ctx.globalAlpha = 0.8 * out      // rotor arms
+    for (const sg of [-1, 1]) { ctx.beginPath(); ctx.moveTo(x + sg * ds * 0.6, y - ds * 0.2); ctx.lineTo(x + sg * ds * 1.7, y - ds * 0.5 + Math.sin(t * 30 + sg) * ds * 0.05); ctx.stroke() }
+    if (g.steps) {
+      let bx = x - ds * 1.6
+      ctx.lineWidth = Math.max(px(2), ds * 0.3); ctx.lineCap = 'butt'; ctx.globalAlpha = 0.9 * out
+      for (const [kind, c] of Object.entries(g.by)) {
+        const w = ds * 3.2 * c / g.steps
+        ctx.strokeStyle = KINDS[kind].color; ctx.beginPath(); ctx.moveTo(bx + 0.5, y + ds * 1.5); ctx.lineTo(bx + w - 0.5, y + ds * 1.5); ctx.stroke(); bx += w
+      }
+    }
+    mark('helper ' + g.label, x - ds * 1.8, y - ds * 1.4, x + ds * 1.8, y + ds * 1.8)
+    helpers.push({ x, y, ds: ds * 1.8, g, out }); live.push({ x0: x - ds * 1.8, y0: y - ds * 1.5, x1: x + ds * 1.8, y1: y + ds * 1.9 })
+  })
+  const busy = hl.filter(g => !g.end)
+  for (const r of S.ripples) {                            // a ring where an action just finished
+    const e = list.find(q => q.f.path === r.item.file)
+    const ph = (now - r.start) / 1100
+    if (e) { ctx.save(); ctx.translate(PX(e.b.tx + 0.5, e.b.ty + 0.5), PY(e.b.tx + 0.5, e.b.ty + 0.5)); ctx.scale(1, 0.5); ring(0, 0, s * (0.6 + ph * 1.2), KINDS[r.item.kind].color, (1 - ph) * 0.7, px(2)); ctx.restore() }
+  }
+  ctx.globalCompositeOperation = 'source-over'
+
+  // the crane on a building being edited
+  if (activeTop && item.kind === 'edit') {
+    const { x, y } = activeTop.roof, top = y - s * 1.25, tip = x + s * 0.95, tipY = top + s * 0.45
+    ctx.globalAlpha = 0.95; ctx.strokeStyle = '#aab6dd'; ctx.lineWidth = px(1.6); ctx.lineCap = 'round'
+    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, top); ctx.moveTo(x - s * 0.3, top - s * 0.15); ctx.lineTo(tip, tipY); ctx.stroke()
+    ctx.beginPath(); ctx.moveTo(x, top - s * 0.2); ctx.lineTo(x - s * 0.3, top - s * 0.15); ctx.stroke()
+    const drop = s * (0.3 + 0.12 * Math.sin(t * 1.7)), sway = Math.sin(t * 2.1) * s * 0.04
+    ctx.globalAlpha = 0.7; ctx.lineWidth = px(1); ctx.beginPath(); ctx.moveTo(tip - s * 0.2, tipY - s * 0.1); ctx.lineTo(tip - s * 0.2 + sway, tipY - s * 0.1 + drop); ctx.stroke()
+    ctx.globalCompositeOperation = 'lighter'; light(tip - s * 0.2 + sway, tipY - s * 0.1 + drop, s * 0.2, WARM, 1)
+    ctx.globalCompositeOperation = 'source-over'
+    mark('crane', x - s * 0.4, top - s * 0.3, tip + s * 0.1, tipY + s)
+  }
+
+  // ---- words: folder names first, then buildings; nothing overlaps ----------------------------------------
+  ctx.shadowColor = 'rgba(5,7,16,0.95)'; ctx.shadowBlur = px(5)
+  if (Stage.settings.labels !== 'off') {
+    if (mode !== 'tiny') for (const g of groups) {
+      const d = g.d, o = { size: mode === 'full' ? 12 : 11, weight: 600, maxWidth: Math.max(px(60), (d.cols + 0.5) * s * 2.2) }
+      const bb = box(names.get(g.dir), PX(d.x + d.cols * 0.5 + 0.25, d.y + d.rows + 0.25) , PY(d.x + d.cols * 0.5 + 0.25, d.y + d.rows + 0.25) + px(11), o)
+      if (live.some(k => overlaps(k, bb))) continue
+      live.push(bb); draw(bb, '#aebcea', 0.95, o)
+    }
+    // building names above their own roof, on a thin leader line; the least recently used drop out when they do not fit
+    const limit = mode === 'full' ? (Stage.settings.labels === 'short' ? 4 : 99) : mode === 'compact' ? 3 : 1
+    const blocks = list.map(e => ({ owner: e, x0: PX(e.b.tx + 0.17, e.b.ty + 0.83), x1: PX(e.b.tx + 0.83, e.b.ty + 0.17), y0: e.roof.y - e.roof.h * s - s * 0.35, y1: PY(e.b.tx + 0.83, e.b.ty + 0.83) }))
+    if (activeTop && item.kind === 'edit') blocks.push({ owner: activeTop, x0: activeTop.roof.x - s * 0.4, x1: activeTop.roof.x + s * 1.1, y0: activeTop.roof.y - s * 1.6, y1: activeTop.roof.y })
+    const order = [...list].sort((a, b) => (b.on ? 1e15 : 0) + b.f.last - ((a.on ? 1e15 : 0) + a.f.last))
+    const leaders = []
+    let n = 0
+    for (const e of order) {
+      if (n >= limit) break
+      const o = { size: e.on ? 13 : 11.5, weight: e.on ? 700 : 500, maxWidth: Math.min(px(170), W * 0.3) }
+      const w = box(e.f.name, 0, 0, o).w, lift = e.on ? s * 1.5 : 0
+      let placed = null
+      for (const rise of [px(12), px(28), px(44), px(60), px(76)]) {
+        for (const dx of [0, w * 0.6, -w * 0.6]) {
+          const yy = e.roof.y - lift - rise - (e.r.err ? s * 0.5 : 0), bb = box(e.f.name, e.roof.x + dx, yy, o)
+          if (Math.abs(bb.y - yy) > 1 || Math.abs(bb.x - (e.roof.x + dx)) > 1 || bb.y0 < aTop) continue
+          if (live.some(k => overlaps(k, bb)) || blocks.some(k => k.owner !== e && overlaps(k, bb, 0))) continue
+          placed = { bb, yy }; break
+        }
+        if (placed) break
+      }
+      if (!placed) continue
+      live.push(placed.bb); n++
+      leaders.push([e.roof.x, e.roof.y - (e.r.err ? s * 0.5 : 0) - (e.on ? s * 0.2 : 0), placed.bb.x, placed.bb.y1, e.on])
+      e.label = { bb: placed.bb, o }
+    }
+    ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0
+    ctx.lineWidth = px(1)
+    for (const l of leaders) { ctx.globalAlpha = l[4] ? 0.7 : 0.35; ctx.strokeStyle = l[4] ? '#ffffff' : '#9fb4e6'; ctx.beginPath(); ctx.moveTo(l[0], l[1]); ctx.lineTo(l[2], l[3]); ctx.stroke() }
+    ctx.shadowColor = 'rgba(5,7,16,0.95)'; ctx.shadowBlur = px(5)
+    for (const e of order) if (e.label) draw(e.label.bb, e.on ? '#ffffff' : '#a9bdf0', e.on ? 1 : 0.9, e.label.o)
+    if (mode !== 'tiny') for (const hp of helpers) {     // helpers: name and count, and in the full panel what each is doing now
+      if (hp.out < 0.5) continue
+      const short = mode !== 'full' || Stage.settings.labels === 'short'
+      const o = { size: 11.5, maxWidth: Math.min(px(short ? 150 : 270), W * (short ? 0.36 : 0.55)) }
+      let ok = false
+      tries: for (const side of [-1, 1]) for (const brief of short ? [true] : [false, true]) {
+        const y1 = hp.y + side * (hp.ds + px(brief ? 14 : side < 0 ? 28 : 14))
+        const lb = box(Stage.agentTag(hp.g, { ...o, weight: 600 }), hp.x, y1, { ...o, weight: 600 }), nb = brief ? null : box(Stage.agentNow(hp.g), hp.x, y1 + px(15), o)
+        if (Math.abs(lb.y - y1) > 1 || lb.y0 < aTop || live.some(k => overlaps(k, lb) || (nb && overlaps(k, nb)))) continue
+        live.push(lb); draw(lb, KINDS.agent.color, 0.95, { ...o, weight: 600 })
+        if (nb) { live.push(nb); draw(nb, hp.g.cur ? KINDS[hp.g.cur.kind].color : '#a9b4d6', 0.95, o) }
+        ok = true; break tries
+      }
+      if (!ok) Stage.agentPlate(hp.g, hp.x, hp.y, hp.ds, live)       // no clear spot: at least its step count
+    }
+    if (mode === 'full') {
+      if (drone) {
+        const o = { size: 11.5, maxWidth: Math.min(px(190), W * 0.34) }, bb = box(item.label, drone.x, drone.y - px(14), o)
+        if (!live.some(k => overlaps(k, bb))) { live.push(bb); draw(bb, color, 0.95, o) }
+      }
+      for (const c of cars) if (c.on && c.x != null) {
+        const o = { size: 11.5, maxWidth: Math.min(px(200), W * 0.34) }, bb = box(c.a.label, c.x, c.y - s * 0.6 - px(8), o)
+        if (!live.some(k => overlaps(k, bb))) { live.push(bb); draw(bb, KINDS.run.color, 0.95, o) }
+      }
+    }
+  }
+  ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0
+
+  // what is happening now, and the numbers
+  let y = aBot + capH * 0.62
+  const caption = item ? (item.kind === 'you' ? item.label : `${KINDS[item.kind].verb} ${item.label}`) : thinking ? 'Thinking' : busy.length ? `Waiting on ${busy.length} helper${busy.length === 1 ? '' : 's'}` : 'Idle'
+  const co = { size: mode === 'tiny' ? 12.5 : 17, weight: 600, maxWidth: W - 2 * m }
+  draw(box(caption, W / 2, y, co), !item && !thinking && busy.length ? KINDS.agent.color : color, 1, co)
+  if (statsH) {
+    y += capH * 0.5 + statsH * 0.5
+    let edits = 0, reads = 0, failed = 0
+    for (const e of list) { edits += e.f.edits; reads += e.f.reads; if (e.r.err) failed++ }
+    const parts = [`${S.files.size} file${S.files.size === 1 ? '' : 's'}`, `${groups.length} folder${groups.length === 1 ? '' : 's'}`, `${edits} edits`, `${reads} reads`,
+      failed ? `${failed} failing` : null,
+      busy.length ? `${busy.length} helper${busy.length === 1 ? '' : 's'}, ${busy.reduce((n, g) => n + g.steps, 0)} steps` : null, S.ctx ? `context ${Math.round(cs.share * 100)}%` : null].filter(Boolean)
+    const so = { size: 12 }
+    ctx.font = font(12)
+    while (parts.length > 1 && ctx.measureText(parts.join('   ·   ')).width > W - 2 * m) parts.pop()
+    draw(box(parts.join('   ·   '), W / 2, y, so), '#9aa8cc', 0.9, so)
+  }
+})
+</script></body></html>
