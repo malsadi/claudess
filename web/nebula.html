@@ -409,7 +409,8 @@ function frame() {
   let y = cy + R + capH * 0.62
   const caption = item ? (item.kind === 'you' ? item.label : `${KINDS[item.kind].verb} ${item.label}`) : thinking ? 'Thinking' : busy.length ? `Waiting on ${busy.length} helper${busy.length === 1 ? '' : 's'}` : 'Idle'
   const co = { size: mode === 'tiny' ? 12.5 : 17, weight: 600, maxWidth: W - 2 * m }
-  draw(box(caption, cx, y, co), !item && !thinking && busy.length ? KINDS.agent.color : color, 1, co)
+  const capBox = box(caption, cx, y, co)
+  draw(capBox, !item && !thinking && busy.length ? KINDS.agent.color : color, 1, co); Stage.notes(capBox)
 
   // the numbers, in one line; the least important ones drop out when space is short
   if (statsH) {

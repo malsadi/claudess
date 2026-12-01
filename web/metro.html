@@ -361,6 +361,7 @@ Stage.run(({ now, t, dt }) => {
   ctx.globalAlpha = 1
   const caption = item ? (item.kind === 'you' ? item.label : `${KINDS[item.kind].verb} ${item.label}`) : thinking ? 'Thinking' : hbusy.length ? `Waiting on ${hword}` : 'Idle'
   const co = { size: mode === 'tiny' ? 12.5 : 16, weight: 600, maxWidth: W - 2 * m }
-  draw(box(caption, W / 2, H - m - capH * 0.5, co), !item && !thinking && hbusy.length ? LINE.agent : color, 1, co)
+  const capBox = box(caption, W / 2, H - m - capH * 0.5, co)
+  draw(capBox, !item && !thinking && hbusy.length ? LINE.agent : color, 1, co); Stage.notes(capBox)
 })
 </script></body></html>

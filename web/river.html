@@ -347,7 +347,8 @@ Stage.run(({ now, t, dt }) => {
   // caption: what is happening now
   const caption = item ? (item.kind === 'you' ? item.label : `${KINDS[item.kind].verb} ${item.label}`) : thinking ? 'Thinking' : busy.length ? `Waiting on ${busy.length} helper${busy.length === 1 ? '' : 's'}` : 'Idle'
   const co = { size: mode === 'tiny' ? 12.5 : 16, weight: 600, maxWidth: W - 2 * m }
-  draw(box(caption, W / 2, H - m - capH * 0.5, co), !item && !thinking && busy.length ? KINDS.agent.color : color, 1, co)
+  const capBox = box(caption, W / 2, H - m - capH * 0.5, co)
+  draw(capBox, !item && !thinking && busy.length ? KINDS.agent.color : color, 1, co); Stage.notes(capBox)
   if (mode === 'full' && nums && ks.length) {
     const so = { size: 10.5 }
     draw(box('width = time spent on that kind', W - m - px(80), m + px(8), so), '#8ea0d0', 0.6, so)

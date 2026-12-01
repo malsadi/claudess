@@ -299,7 +299,7 @@ Stage.run(({ now, t, dt }) => {
   const caption = item ? (item.kind === 'you' ? item.label : `${KINDS[item.kind].verb} ${item.label}`) : thinking ? 'Thinking' : busy.length ? `Waiting on ${busy.length} helper${busy.length === 1 ? '' : 's'}` : 'Idle'
   const co = { size: tiny ? 12.5 : 17, weight: 600, maxWidth: W - 2 * m }
   const capBox = box(caption, W / 2, y, co)
-  draw(capBox, !item && !thinking && busy.length ? KINDS.agent.color : color, 1, co)
+  draw(capBox, !item && !thinking && busy.length ? KINDS.agent.color : color, 1, co); Stage.notes(capBox)
   // helper names: right-aligned at the top of the band, one line each (two in full mode: and what it is doing now)
   if (!tiny && Stage.settings.labels !== 'off' && lanes.length) {
     const brief = mode !== 'full' || Stage.settings.labels === 'short'

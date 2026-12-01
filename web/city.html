@@ -466,7 +466,8 @@ Stage.run(({ now, t, dt }) => {
   let y = aBot + capH * 0.62
   const caption = item ? (item.kind === 'you' ? item.label : `${KINDS[item.kind].verb} ${item.label}`) : thinking ? 'Thinking' : busy.length ? `Waiting on ${busy.length} helper${busy.length === 1 ? '' : 's'}` : 'Idle'
   const co = { size: mode === 'tiny' ? 12.5 : 17, weight: 600, maxWidth: W - 2 * m }
-  draw(box(caption, W / 2, y, co), !item && !thinking && busy.length ? KINDS.agent.color : color, 1, co)
+  const capBox = box(caption, W / 2, y, co)
+  draw(capBox, !item && !thinking && busy.length ? KINDS.agent.color : color, 1, co); Stage.notes(capBox)
   if (statsH) {
     y += capH * 0.5 + statsH * 0.5
     let edits = 0, reads = 0, failed = noFile.length

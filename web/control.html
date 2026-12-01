@@ -82,10 +82,12 @@ Stage.run(({ now, t, dt }) => {
   add({ id: 'now', title: 'NOW', maxL: 1, h: l => T + u * 28 + (l ? R : 0),
     draw(x, y, w, l) {
       const live = item && item.kind !== 'you'
-      put(live ? dur(durOf(item)) : turn && !turn.end ? 'turn open' : 'idle', x + w, y + T / 2, 'r', 11.5, 600, live ? color : DIM, 0.95, w * 0.5)
+      if (S.fail) put(Stage.failText(), x + w, y + T / 2, 'r', 11.5, 600, RED, 0.95, w * 0.75)
+      else put(live ? dur(durOf(item)) : turn && !turn.end ? 'turn open' : 'idle', x + w, y + T / 2, 'r', 11.5, 600, live ? color : DIM, 0.95, w * 0.5)
+      const wb = S.queue.length > 2 ? put(`+${S.queue.length} waiting`, x + w, y + T + u * 12, 'r', 11.5, 600, '#ffd27a', 0.95, w * 0.3) : null
       const o = { size: full ? 19 : 16, weight: 600, maxWidth: w }
       const cap = item ? (item.kind === 'you' ? item.label : `${KINDS[item.kind].verb} ${item.label}`) : thinking ? 'Thinking' : agents.length ? `Waiting on ${agents.length} helper${agents.length === 1 ? '' : 's'}` : 'Idle'
-      put(cap, x, y + T + u * 12, 'l', o.size, 600, !item && !thinking && agents.length ? KINDS.agent.color : color, 1, w)
+      put(cap, x, y + T + u * 12, 'l', o.size, 600, !item && !thinking && agents.length ? KINDS.agent.color : color, 1, wb ? w - wb.w - u * 8 : w)
       // a bright segment sweeps the rule under the caption while something is running
       const ry = y + T + u * 25
       ctx.globalAlpha = 0.16; ctx.fillStyle = GREY; ctx.fillRect(x, ry, w, u)

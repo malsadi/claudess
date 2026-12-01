@@ -277,7 +277,8 @@ Stage.run(({ now, t, dt }) => {
   const waiting = !item && !thinking && hl.length
   const caption = item ? (item.kind === 'you' ? item.label : `${KINDS[item.kind].verb} ${item.label}`) : thinking ? 'Thinking' : hl.length ? `Waiting on ${hl.length} helper${hl.length === 1 ? '' : 's'}` : 'Idle'
   const co = { size: mode === 'tiny' ? 12.5 : 17, weight: 600, maxWidth: W - 2 * m }
-  draw(box(caption, W / 2, y, co), waiting ? KINDS.agent.color : color, 1, co)
+  const capBox = box(caption, W / 2, y, co)
+  draw(capBox, waiting ? KINDS.agent.color : color, 1, co); Stage.notes(capBox)
   if (statsH && turn) {
     y += capH * 0.5 + statsH * 0.5
     const tEnd = turn.end || now, elapsed = Math.max(1, tEnd - turn.start)

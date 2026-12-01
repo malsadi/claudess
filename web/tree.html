@@ -414,7 +414,7 @@ Stage.run(({ now, t, dt }) => {
   const co = { size: tiny ? 12.5 : 17, weight: 600, maxWidth: W - 2 * m }
   const capY = rootsBottom + capH * 0.5
   const capBox = box(caption, cx, capY, co)
-  draw(capBox, !item && !thinking && busy.length ? KINDS.agent.color : color, 1, co); taken.push(capBox)
+  draw(capBox, !item && !thinking && busy.length ? KINDS.agent.color : color, 1, co); Stage.notes(capBox); taken.push(capBox)
   if (statsH) {
     const turn = S.turn || S.turns[S.turns.length - 1]
     const sum = turn ? Stage.summary(turn) : null

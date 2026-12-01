@@ -69,6 +69,7 @@ const Stage = (() => {
     agents: new Map(),    // launch step id -> a helper (sub-agent) and its own record: see newAgent
     agentIds: new Map(),  // the helper's own id -> the same record
     agentNotes: new Map(),// the helper's own id -> { parent, label, type }, as its log names them
+    fail: null,           // the last failure still unanswered: { key, label, t }
     cracks: [],           // failures: { key, start, healed }
     queue: [],            // actions waiting to be shown
     active: null,         // the action on screen: { action | pseudo, since }
@@ -82,13 +83,24 @@ const Stage = (() => {
 
   function reset() {
     S.turns.length = 0; S.turn = null; S.files.clear(); S.byId.clear(); S.agents.clear(); S.agentIds.clear(); S.agentNotes.clear()
-    S.cracks.length = 0; S.queue.length = 0; S.texts.length = 0; S.active = null; S.ctx = 0; S.out = 0; S.model = ''
+    S.cracks.length = 0; S.fail = null; S.queue.length = 0; S.texts.length = 0; S.active = null; S.ctx = 0; S.out = 0; S.model = ''
   }
   function openTurn(t) {
+    S.fail = null                                // a new turn wipes the last-failure line
     if (S.turn && !S.turn.end) S.turn.end = Math.max(S.turn.start, S.lastT || t)
     S.turn = { n: S.turns.length + 1, start: t, end: null, actions: [] }
     S.turns.push(S.turn)
     if (S.turns.length > 400) S.turns.shift()
+  }
+  /** Once per page load, right after the history: put the last few actions of the last ~20 s back on the
+   *  display queue, so a page opened mid-session moves at once. Only the queue is touched, nothing is counted again. */
+  let replayed = false
+  function replay() {
+    if (replayed || S.queue.length || S.active) return
+    replayed = true
+    const from = Date.now() - 20000, recent = []
+    for (const tn of S.turns) for (const a of tn.actions) if (a.start >= from && a.start <= Date.now() + 2000) recent.push(a)
+    for (const a of recent.slice(-5)) enqueue(a)
   }
   function enqueue(item) { S.queue.push(item); while (S.queue.length > 8) S.queue.shift() }
 
@@ -187,7 +199,8 @@ const Stage = (() => {
 
   function handle(ev) {
     if (ev.kind === '_reset') return reset()
-    if (ev.kind === '_live' || ev.kind === 'source') return
+    if (ev.kind === '_live') return replay()
+    if (ev.kind === 'source') return
     const live = isLive(ev)
     const t = ev.t || Date.now()
     if (ev.agent) {                            // a helper's own steps go to its own record, not the main one
@@ -219,6 +232,9 @@ const Stage = (() => {
       if (!a) return
       a.end = Math.max(a.start, t); a.error = !!ev.error
       const key = a.file || a.kind
+      const same = a.file || a.kind + ' ' + a.label
+      if (a.error) S.fail = { key: same, label: a.label, t }
+      else if (S.fail && S.fail.key === same) S.fail = null          // the same work went through
       if (a.error) { S.cracks.push({ key, id: a.id, start: t, healed: 0 }); while (S.cracks.length > 4) S.cracks.shift() }
       else for (const c of S.cracks) if (c.key === key && !c.healed) c.healed = live ? Date.now() : 1
       const g = S.agents.get(ev.id)
@@ -256,6 +272,26 @@ const Stage = (() => {
       if (g.waiting && now - g.waiting > 6000 && now - g.seen > 6000) g.end = now      // returned, and nothing more came
       else if (!isDemo && now - g.seen > 600000) dropAgent(g)                           // went silent long ago
     }
+  }
+
+  /** The failure line and the waiting badge by the caption. cap is the caption's measured box; both are drawn
+   *  just above it (the badge beside it when there is room), on the shared plate. */
+  const RED = '#ff7a7a'
+  const failText = () => S.fail ? `✕ ${S.fail.label} failed · ${clock(Date.now() - S.fail.t)} ago` : ''
+  function notes(cap) {
+    const o = { size: G.mode === 'tiny' ? 10.5 : 11.5, weight: 500, maxWidth: G.W - 2 * G.m }
+    const n = S.queue.length, h = px(o.size * 1.25) + px(8)
+    let y = cap.y0 - px(5) - h / 2
+    ctx.save(); ctx.globalCompositeOperation = 'source-over'; ctx.shadowBlur = 0
+    if (n > 2) {
+      const text = `+${n} waiting`, w = (ctx.font = font(o.size, o.weight), ctx.measureText(text).width)
+      const beside = cap.x1 + px(14) + w + px(5) <= G.W - G.m
+      const b = beside ? box(text, cap.x1 + px(14) + w / 2, cap.y, o) : box(text, cap.x, y, o)
+      draw(b, '#ffd27a', 0.95, { ...o, plate: true })
+      if (!beside) y -= h
+    }
+    if (S.fail) draw(box(failText(), cap.x, y, o), RED, 0.95, { ...o, plate: true })
+    ctx.restore()
   }
 
   const working = () => !!(S.turn && !S.turn.end)
@@ -565,5 +601,5 @@ const Stage = (() => {
     document.documentElement.dataset.mode = G.mode
   }
 
-  return { DESIGNS, run, sprite, light, halo, ring, settings, set, background, chrome, sound, KINDS, S, G, isDemo, isCheck, isMini, hash, clip, connect, tick, working, agentLine, agentNow, agentTag, agentPlate, contextShare, summary, clock, ease, spanText, mount, px, font, mark, fit, box, draw, plate, overlaps, endFrame, on: fn => listeners.push(fn) }
+  return { DESIGNS, run, sprite, light, halo, ring, settings, set, background, chrome, sound, KINDS, S, G, isDemo, isCheck, isMini, hash, clip, connect, tick, working, notes, failText, agentLine, agentNow, agentTag, agentPlate, contextShare, summary, clock, ease, spanText, mount, px, font, mark, fit, box, draw, plate, overlaps, endFrame, on: fn => listeners.push(fn) }
 })()

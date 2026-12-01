@@ -5,6 +5,14 @@ and versions follow [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Added
+
+- The caption now tells the truth in every design. After a failure, a small red line ("✕ npm test
+  failed · 0:42 ago") stays by the caption until the same work succeeds or a new turn begins. When
+  more than two actions are queued, a "+N waiting" badge shows that the picture is running behind.
+  A page opened mid-session now replays the last few actions from the past 20 s, so it moves at
+  once instead of showing still history (nothing is counted twice).
+
 ### Changed
 
 - Every design's helper labels now sit on a small dark rounded plate, so they stay readable over
