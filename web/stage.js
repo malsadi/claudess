@@ -167,20 +167,18 @@ const Stage = (() => {
     return `${g.steps} steps`
   }
   /** The last resort, when a helper's label finds no clear spot: its step count on a small dark
-   *  plate right by its shape (centre x, y, radius r), so no helper is ever left unnumbered. */
-  function agentPlate(g, x, y, r, taken = []) {
+   *  plate right by its shape (centre x, y, radius r), so no helper is ever left unnumbered. `avoid(box)` may rule spots out (for example lines to keep clear of). */
+  function agentPlate(g, x, y, r, taken = [], avoid = null) {
     const o = { size: 10.5, weight: 700 }, text = String(g.steps), w = box(text, 0, 0, o).w
     let best = null
     for (const [dx, dy] of [[0, 1], [0, -1], [1, 0], [-1, 0], [0.75, 0.75], [-0.75, 0.75], [0.75, -0.75], [-0.75, -0.75]]) {
       const b = box(text, x + dx * (r + w / 2 + px(7)), y + dy * (r + px(11)), o)
       best = best || b
-      if (!taken.some(k => overlaps(k, b, px(4)))) { best = b; break }
+      if (!taken.some(k => overlaps(k, b, px(4))) && !(avoid && avoid(b))) { best = b; break }
     }
     ctx.save()
     ctx.globalCompositeOperation = 'source-over'; ctx.shadowBlur = 0
-    ctx.globalAlpha = 0.9; ctx.fillStyle = '#0b0e1a'
-    ctx.fillRect(best.x0 - px(4), best.y0 - px(1), best.w + px(8), best.h + px(2))
-    draw(best, g.cur ? KINDS[g.cur.kind].color : KINDS.agent.color, 1, o)
+    draw(best, g.cur ? KINDS[g.cur.kind].color : KINDS.agent.color, 1, { ...o, plate: true })
     ctx.restore()
     taken.push({ ...best, x0: best.x0 - px(4), x1: best.x1 + px(4) })
   }
@@ -523,8 +521,23 @@ const Stage = (() => {
     const cy = Math.max(G.m + h / 2, Math.min(G.H - G.m - h / 2, y))
     return { text: shown, x: cx, y: cy, w, h, x0: cx - w / 2, y0: cy - h / 2, x1: cx + w / 2, y1: cy + h / 2 }
   }
+  /** A dark, rounded, half-see-through plate behind a measured label (b from box), so text stays
+   *  readable over glows, lines and particles on any background. Pass { plate: true } to draw() for it. */
+  function plate(b, alpha = 1) {
+    if (!b.text) return
+    const x = b.x0 - px(5), y = b.y0 - px(2), w = b.w + px(10), h = b.h + px(4), r = Math.min(px(7), h / 2)
+    ctx.save()
+    ctx.globalCompositeOperation = 'source-over'; ctx.shadowBlur = 0; ctx.globalAlpha = alpha
+    ctx.beginPath()
+    ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r)
+    ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath()
+    ctx.fillStyle = 'rgba(6,8,16,0.74)'; ctx.fill()
+    ctx.lineWidth = px(1); ctx.strokeStyle = 'rgba(255,255,255,0.09)'; ctx.stroke()
+    ctx.restore()
+  }
   function draw(b, color, alpha = 1, o = {}) {
     if (!b.text) return
+    if (o.plate) plate(b, Math.min(1, alpha + 0.1))
     ctx.font = font(o.size || 12.5, o.weight || 400)
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
     ctx.globalAlpha = alpha; ctx.fillStyle = color
@@ -540,5 +553,5 @@ const Stage = (() => {
     document.documentElement.dataset.mode = G.mode
   }
 
-  return { DESIGNS, run, sprite, light, halo, ring, settings, set, background, chrome, sound, KINDS, S, G, isDemo, isCheck, isMini, hash, clip, connect, tick, working, agentLine, agentNow, agentTag, agentPlate, contextShare, summary, clock, mount, px, font, mark, fit, box, draw, overlaps, endFrame, on: fn => listeners.push(fn) }
+  return { DESIGNS, run, sprite, light, halo, ring, settings, set, background, chrome, sound, KINDS, S, G, isDemo, isCheck, isMini, hash, clip, connect, tick, working, agentLine, agentNow, agentTag, agentPlate, contextShare, summary, clock, mount, px, font, mark, fit, box, draw, plate, overlaps, endFrame, on: fn => listeners.push(fn) }
 })()

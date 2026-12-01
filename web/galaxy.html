@@ -291,8 +291,8 @@ Stage.run(({ now, t, dt }) => {
       const lb = box(Stage.agentTag(h.g, { ...o, weight: 600 }), hx, y1, { ...o, weight: 600 })
       const nb = brief ? null : box(Stage.agentNow(h.g), hx, y1 + px(15), o)
       if (taken.some(k => overlaps(k, lb) || (nb && overlaps(k, nb))) || stars.some(k => k !== h && (overlaps(k, lb, 0) || (nb && overlaps(k, nb, 0))))) continue
-      taken.push(lb); draw(lb, KINDS.agent.color, 0.95, { ...o, weight: 600 })
-      if (nb) { taken.push(nb); draw(nb, h.g.cur ? KINDS[h.g.cur.kind].color : '#a9b4d6', 0.95, o) }
+      taken.push(lb); draw(lb, KINDS.agent.color, 0.95, { ...o, weight: 600, plate: true })
+      if (nb) { taken.push(nb); draw(nb, h.g.cur ? KINDS[h.g.cur.kind].color : '#a9b4d6', 0.95, { ...o, plate: true }) }
       ok = true; break
     }
     if (!ok) Stage.agentPlate(h.g, hx, (h.y0 + h.y1) / 2, (h.y1 - h.y0) / 2, taken)       // no clear spot: at least its step count

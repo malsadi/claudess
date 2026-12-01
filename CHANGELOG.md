@@ -5,7 +5,19 @@ and versions follow [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Changed
+
+- Every design's helper labels now sit on a small dark rounded plate, so they stay readable over
+  glows, lines and particles on all three backgrounds.
+
 ### Fixed
+
+- Labels no longer collide: Nebula keeps a helper's label off the cloud, Flow River shows the whole
+  turn tag, Radar keeps names off arcs and the arm, Neural Web keeps helper labels off fibres,
+  Waterfall's "now" tag keeps clear of the header and axis, Growing Tree spaces root names away
+  from the caption, Code City keeps file names off folder names, Orchestra's helper label sits
+  between the strings. Flow River's helper springs no longer clip at the left edge, and Code City's
+  car light trail stops at the panel edge.
 
 - Constellation: older turns' charts now appear at wide and small panel sizes. The live chart
   gives up a little sky when there is history, and a chart that finds no spot is placed by a scan.

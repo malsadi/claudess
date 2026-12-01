@@ -190,7 +190,7 @@ Stage.run(({ now, t, dt }) => {
     const wantW = Math.min(rowH * 0.55, px(3) + px(mode === 'tiny' ? 8 : 15) * Math.min(1, Math.log2(1 + g.steps) / Math.log2(61)))
     const w = smooth['h' + g.id] = ease(smooth['h' + g.id] == null ? px(2) : smooth['h' + g.id], wantW, dt * 3)
     const col = g.cur ? KINDS[g.cur.kind].color : KINDS.agent.color
-    const path = curve(left, y0, xC - rc0, cy + side * wSum * 0.3, w * (0.5 + 0.5 * out), Math.max(px(2), w * 0.8 * out))
+    const path = curve(Math.max(left, m + w * 2.5 + px(4)), y0, xC - rc0, cy + side * wSum * 0.3, w * (0.5 + 0.5 * out), Math.max(px(2), w * 0.8 * out))
     const pulse = Math.max(0, 1 - (now - g.pulse) / 900), bad = Math.max(0, 1 - (now - g.failPulse) / 1400)
     ctx.globalCompositeOperation = 'lighter'
     water(path, col, (g.end ? 0.6 : 0.85) * out, phase, 700 + i * 31)
@@ -303,8 +303,8 @@ Stage.run(({ now, t, dt }) => {
     const o = { size: 11.5, maxWidth: Math.min(px(brief ? 190 : 290), W * 0.6) }
     const text = Stage.agentTag(h.g, { ...o, weight: 600 }), meas = box(text, 0, 0, { ...o, weight: 600 })
     const x = left + px(16) + meas.w / 2, y = h.sp.y - h.w / 2 - px(9)
-    if (place(text, x, y, { ...o, weight: 600 }, KINDS.agent.color, 0.95, [[0, 0], [0, h.w + px(18)]]) && !brief)
-      place(Stage.agentNow(h.g), left + px(16) + box(Stage.agentNow(h.g), 0, 0, o).w / 2, y + px(17), o, h.g.cur ? KINDS[h.g.cur.kind].color : '#a9b4d6', 0.95, [[0, 0]])
+    if (place(text, x, y, { ...o, weight: 600, plate: true }, KINDS.agent.color, 0.95, [[0, 0], [0, h.w + px(18)]]) && !brief)
+      place(Stage.agentNow(h.g), left + px(16) + box(Stage.agentNow(h.g), 0, 0, o).w / 2, y + px(17), { ...o, plate: true }, h.g.cur ? KINDS[h.g.cur.kind].color : '#a9b4d6', 0.95, [[0, 0]])
   }
   if (labels !== 'off') {
     // pool names: the real files and commands
@@ -333,7 +333,9 @@ Stage.run(({ now, t, dt }) => {
   if (turn && mode !== 'tiny') {
     const s = Stage.summary(turn)
     const o = { size: 11.5, weight: 600, maxWidth: Math.max(px(70), xC - left - px(4)) }
-    place(`Turn ${turn.n}${nums ? ' · ' + Stage.clock(s.ms) : ''}`, left + o.maxWidth / 2, cy - wSum / 2 - px(14), o, '#dfe6ff', 0.85, [[0, 0]])
+    // the whole line if it fits, else just the turn number, never cut mid-word
+    const full = `Turn ${turn.n}${nums ? ' · ' + Stage.clock(s.ms) : ''}`
+    for (const tx of [full, `Turn ${turn.n}`]) if (box(tx, 0, 0, o).text === tx && place(tx, left + o.maxWidth / 2, cy - wSum / 2 - px(14), { ...o, plate: true }, '#dfe6ff', 0.85, [[0, 0]])) break
   }
   if (mode !== 'tiny' && labels !== 'off') {
     const o = { size: 11.5, maxWidth: Math.max(px(60), xF - xC) }

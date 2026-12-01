@@ -210,6 +210,7 @@ Stage.run(({ now, t, dt }) => {
     ctx.lineCap = 'round'                            // the trail: how long it has been running
     ctx.strokeStyle = KINDS.agent.color
     const t0 = angAt(g.start), t1 = Math.max(h.a, angAt(g.end || now))
+    h.t0 = t0; h.t1 = t1
     ctx.globalAlpha = 0.7 * out; ctx.lineWidth = Math.max(px(1.4), R * 0.01); ctx.setLineDash([px(7), px(4)]); ctx.beginPath(); ctx.arc(cx, cy, r, t0, t1); ctx.stroke(); ctx.setLineDash([])
     ctx.lineCap = 'butt'
     for (const e of rx.echoes) {                     // its recent steps; a failed one is locked in red brackets
@@ -319,15 +320,23 @@ Stage.run(({ now, t, dt }) => {
       taken.push(b); draw(b, counts[k] ? '#c6d0ee' : RING, counts[k] ? 0.85 : 0.5, o)
     }
     // the name of the contact under the arm, then the failed ones
-    const label = (name, p, col, size, weight, extra = 0) => {
-      const lo = { size, weight, maxWidth: Math.min(px(190), W * 0.4) }
+    // arcs a word should not lie across: every contact's tail, each helper's trail, and the arm itself
+    const arcs = [...contacts.filter(c => c.a1 - c.a0 > 0.004 && c.al > 0.12).map(c => [c.r, c.a0, c.a1]), ...hel.filter(h => h.out > 0.2).map(h => [h.r, h.t0, h.t1])]
+    const onArc = (b, [r, a0, a1]) => {
+      const n = Math.max(2, Math.ceil(r * (a1 - a0) / px(5)))
+      for (let i = 0; i <= n; i++) { const q = polar(a0 + (a1 - a0) * i / n, r); if (q.x > b.x0 - px(3) && q.x < b.x1 + px(3) && q.y > b.y0 - px(3) && q.y < b.y1 + px(3)) return true }
+      return false
+    }
+    const onArm = b => { if (!turn) return false; for (let i = 0; i <= 24; i++) { const q = { x: cx + (ap.x - cx) * i / 24, y: cy + (ap.y - cy) * i / 24 }; if (q.x > b.x0 - px(3) && q.x < b.x1 + px(3) && q.y > b.y0 - px(3) && q.y < b.y1 + px(3)) return true } return false }
+    const label = (name, p, col, size, weight, extra = 0, plate = false) => {
+      const lo = { size, weight, maxWidth: Math.min(px(190), W * 0.4), plate }
       const dx = p.x - cx, dy = p.y - cy, dl = Math.hypot(dx, dy) || 1
       const nx = -dy / dl, ny = dx / dl, off = px(15) + extra
       const w0 = box(name, 0, 0, lo).w, h0 = px(size * 1.25)
-      // beside the arm first (the arm itself runs along the radius), then along it
-      for (const [ux, uy] of [[nx, ny], [-nx, -ny], [dx / dl, dy / dl], [-dx / dl, -dy / dl]]) {
+      // beside the arm first (the arm itself runs along the radius), then along it; the first pass keeps off every arc and the arm
+      for (const strict of [true, false]) for (const [ux, uy] of [[nx, ny], [-nx, -ny], [dx / dl, dy / dl], [-dx / dl, -dy / dl]]) {
         const b = box(name, p.x + ux * (off + Math.abs(ux) * w0 / 2), p.y + uy * (off + Math.abs(uy) * h0 / 2), lo)
-        if (taken.some(k => overlaps(k, b))) continue
+        if (taken.some(k => overlaps(k, b)) || (strict && (onArm(b) || arcs.some(a => onArc(b, a))))) continue
         taken.push(b); draw(b, col, 1, lo); return true
       }
       return false
@@ -336,12 +345,12 @@ Stage.run(({ now, t, dt }) => {
     for (const h of hel) taken.push({ x0: h.p.x - h.size * 1.4, y0: h.p.y - h.size * 1.4, x1: h.p.x + h.size * 1.4, y1: h.p.y + h.size * 1.4 })   // labels keep clear of every helper
     for (const h of hel) {                       // each helper: name and steps, and in full mode what it is doing now
       if (h.out < 0.5) continue
-      label(Stage.agentTag(h.g, { size: 11.5, weight: 600, maxWidth: Math.min(px(190), W * 0.4) }), h.p, KINDS.agent.color, 11.5, 600, h.size)
-      if (mode === 'full' && Stage.settings.labels === 'full' && hel.length <= 3) label(Stage.agentNow(h.g), { x: h.p.x, y: h.p.y + px(14) }, h.g.cur ? KINDS[h.g.cur.kind].color : '#a9b4d6', 11, 500, h.size + px(2))
+      label(Stage.agentTag(h.g, { size: 11.5, weight: 600, maxWidth: Math.min(px(190), W * 0.4) }), h.p, KINDS.agent.color, 11.5, 600, h.size, true)
+      if (mode === 'full' && Stage.settings.labels === 'full' && hel.length <= 3) label(Stage.agentNow(h.g), { x: h.p.x, y: h.p.y + px(14) }, h.g.cur ? KINDS[h.g.cur.kind].color : '#a9b4d6', 11, 500, h.size + px(2), true)
     }
     if (mode === 'full' && Stage.settings.labels === 'full') {
       let n = 0
-      for (const c of [...contacts].reverse()) { if (!c.ac.error || n >= 3 || !c.isNow) continue; if (label(c.ac.label, c.p, '#ff9a9a', 11.5, 500)) n++ }
+      for (const c of [...contacts].reverse()) { if (!c.ac.error || n >= 3 || !c.isNow) continue; if (label(c.ac.label, c.p, '#ff9a9a', 11.5, 500, 0, true)) n++ }
     }
   }
 

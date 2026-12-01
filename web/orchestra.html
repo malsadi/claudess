@@ -300,10 +300,10 @@ Stage.run(({ now, t, dt }) => {
     const text = mode === 'full' && Stage.settings.labels === 'full' ? Stage.agentLine(g, true) : Stage.agentTag(g, o)
     const cxm = (xOf(g.start) + xOf(g.end || now)) / 2
     for (const side of [-1, 1]) {
-      const b = box(text, cxm, sy(k) + side * gap * 0.4, o)
+      const b = box(text, cxm, sy(k) + side * gap * 0.5, o)
       if (b.x0 < x0 - px(2) || b.x1 > x1 + px(2)) { b.x0 < x0 - px(2) ? (b.x1 += x0 - b.x0, b.x0 = x0) : (b.x0 -= b.x1 - x1, b.x1 = x1); b.x = (b.x0 + b.x1) / 2 }
       if (taken.some(q => overlaps(q, b))) continue
-      taken.push(b); draw(b, KINDS.agent.color, 0.95, o); break
+      taken.push(b); draw(b, KINDS.agent.color, 0.95, { ...o, plate: true }); break
     }
   }
 

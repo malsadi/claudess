@@ -272,24 +272,27 @@ Stage.run(({ now, t, dt }) => {
   for (const s of sats) taken.push({ x0: s.x - s.sr * 1.5, y0: s.y - s.sr * 1.5, x1: s.x + s.sr * 1.5, y1: s.y + s.sr * 1.5 })
   ctx.shadowColor = 'rgba(5,7,16,0.95)'; ctx.shadowBlur = px(4)
   if (Stage.settings.labels !== 'off') {
+    // fibres are thin lines: sample each and keep helper words off them
+    const onFibre = q => fibres.some(f => { if (f.loop) return false; for (let i = 0; i <= 14; i++) { const [x, y] = f.path(i / 14); if (x > q.x0 - px(3) && x < q.x1 + px(3) && y > q.y0 - px(3) && y < q.y1 + px(3)) return true } return false })
     if (mode !== 'tiny') for (const b of buds) {         // helpers: name and count, and in the full panel what it is doing now
       if (b.out < 0.5) continue
       const short = mode !== 'full' || Stage.settings.labels === 'short'
       const first = b.y < cy ? -1 : 1
       // tries: above or below with both lines, then name and count only, then beside it
-      const tries = [...(short ? [] : [[first, 0, 0], [-first, 0, 0]]), [first, 1, 0], [-first, 1, 0], [0, 1, 1], [0, 1, -1]]
+      const tries = [...(short ? [] : [[first, 0, 0], [-first, 0, 0]]), [first, 1, 0], [-first, 1, 0], [0, 1, 1], [0, 1, -1], [first, 1, 0, 1], [-first, 1, 0, 1], [first, 1, 0, 2], [-first, 1, 0, 2]]
       let ok = false
-      for (const [side, brief, beside] of tries) {
+      for (const strict of [true, false]) for (const [side, brief, beside, far = 0] of tries) {
+        if (ok) break
         const o = { size: 11.5, maxWidth: Math.min(px(short ? 150 : 270), W * (short ? 0.36 : 0.55)) }
-        const y1 = side ? b.y + side * (b.br + px(brief || side > 0 ? 9 : 24)) : b.y
+        const y1 = side ? b.y + side * (b.br + px((brief || side > 0 ? 9 : 24) + far * 20)) : b.y
         const tag = Stage.agentTag(b.g, { ...o, weight: 600 }), w0 = box(tag, 0, y1, { ...o, weight: 600 }).w
         const lb = box(tag, b.x + beside * (b.br + px(6) + w0 / 2), y1, { ...o, weight: 600 }), nb = brief ? null : box(Stage.agentNow(b.g), b.x, y1 + px(15), o)
-        if (taken.some(q => overlaps(q, lb) || (nb && overlaps(q, nb)))) continue
-        taken.push(lb); draw(lb, KINDS.agent.color, 0.95, { ...o, weight: 600 })
-        if (nb) { taken.push(nb); draw(nb, b.g.cur ? KINDS[b.g.cur.kind].color : '#a9b4d6', 0.95, o) }
-        ok = true; break
+        if (taken.some(q => overlaps(q, lb) || (nb && overlaps(q, nb))) || (strict && (onFibre(lb) || (nb && onFibre(nb))))) continue
+        taken.push(lb); draw(lb, KINDS.agent.color, 0.95, { ...o, weight: 600, plate: true })
+        if (nb) { taken.push(nb); draw(nb, b.g.cur ? KINDS[b.g.cur.kind].color : '#a9b4d6', 0.95, { ...o, plate: true }) }
+        ok = true
       }
-      if (!ok) Stage.agentPlate(b.g, b.x, b.y, b.br, taken)       // no clear spot: at least its step count
+      if (!ok) Stage.agentPlate(b.g, b.x, b.y, b.br, taken, onFibre)       // no clear spot: at least its step count
     }
     if (mode !== 'tiny') for (const k of kinds) {
       const N = nodes[k], on = target === k

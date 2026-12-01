@@ -283,7 +283,7 @@ Stage.run(({ now, t, dt }) => {
       for (const xc of [b.lastX - w / 2, (b.sx + b.lastX) / 2, b.sx + w / 2, mapR - w / 2, mapL + w / 2 + px(70)]) {
         const yy = b.hy + dy * (px(14) + px(6)), lb = box(text, xc, yy, o)
         if (taken.some(k => overlaps(k, lb)) || Math.abs(lb.y - yy) > 1 || lb.x1 > mapR + px(4) || lb.x0 < (clear ? b.sx : mapL)) continue
-        taken.push(lb); draw(lb, b.g.cur ? LINE[b.g.cur.kind] || '#dfe6ff' : hcol, 0.95, o); ok = true; break place
+        taken.push(lb); draw(lb, b.g.cur ? LINE[b.g.cur.kind] || '#dfe6ff' : hcol, 0.95, { ...o, plate: true }); ok = true; break place
       }
     }
     if (!ok) Stage.agentPlate(b.g, b.lastX, b.hy, px(7), taken)

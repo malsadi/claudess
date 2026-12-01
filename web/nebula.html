@@ -376,9 +376,9 @@ function frame() {
       const nb = two ? box(nowT, xl(box(nowT, 0, 0, oo).w), y1 + px(15), oo) : null
       if (taken.some(k => overlaps(k, lb) || (nb && overlaps(k, nb)))) continue
       if (strict >= 1 && !(inRing(lb) && inRing(nb))) continue
-      if (strict >= 1 && !(offCloud(lb, strict >= 2 ? 0.82 : 0.5) && offCloud(nb, strict >= 2 ? 0.82 : 0.5))) continue      // its thin edge may be touched, its dense middle not
-      taken.push(lb); draw(lb, KINDS.agent.color, 0.95, { ...oo, weight: 600 })
-      if (nb) { taken.push(nb); draw(nb, b.g.cur ? KINDS[b.g.cur.kind].color : '#a9b4d6', 0.95, oo) }
+      if (strict >= 1 && !(offCloud(lb, strict >= 2 ? 1.08 : 0.8) && offCloud(nb, strict >= 2 ? 1.08 : 0.8))) continue      // its thin edge may be touched, its dense middle not
+      taken.push(lb); draw(lb, KINDS.agent.color, 0.95, { ...oo, weight: 600, plate: true })
+      if (nb) { taken.push(nb); draw(nb, b.g.cur ? KINDS[b.g.cur.kind].color : '#a9b4d6', 0.95, { ...oo, plate: true }) }
       ok = true; break tries
     }
     if (!ok) Stage.agentPlate(b.g, b.x, b.y, b.bs, taken)       // no clear spot: at least its step count

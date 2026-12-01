@@ -115,6 +115,7 @@ Every number, plainly, as a printed log.
 - **Caption:** what is happening now. When only sub-agents are still working it reads
   "Waiting on N helpers".
 - **Labels in tight spaces:** a name is shortened before its step count is; when no label
-  fits at all, the bare count is shown on a small plate beside the shape.
+  fits at all, the bare count is shown on a small plate beside the shape. Helper labels sit on a
+  dark rounded plate (`Stage.draw(..., { plate: true })`) so they read on any background.
 
 To write a design of your own, see [ARCHITECTURE.md](ARCHITECTURE.md).

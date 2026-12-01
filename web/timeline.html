@@ -111,15 +111,17 @@ Stage.run(({ now, t, dt }) => {
 
     // header: which turn, how long, how many
     const sum = Stage.summary(turn)
+    const hdr = []                                           // the header words, so the "now" tag keeps clear of them
     if (mode !== 'tiny' || true) {
       const o = { size: mode === 'tiny' ? 12 : 14.5, weight: 700, maxWidth: XW * 0.6 }
       const hb = box(`Turn ${turn.n}`, X0, headY + headH * 0.45, o); hb.x += hb.w / 2; hb.x0 += hb.w / 2; hb.x1 += hb.w / 2
+      hdr.push(hb)
       draw(hb, (item && item.pseudo === 'request') || (item && item.pseudo === 'answer') ? '#ffffff' : '#dfe6ff', 1, o)
       if (mode !== 'tiny' && Stage.settings.numbers === 'on') {
         const o2 = { size: 12, maxWidth: XW - hb.w - px(10) }
         const txt = `${Stage.clock(elapsed)}  ·  ${sum.count} action${sum.count === 1 ? '' : 's'}${sum.failed ? `  ·  ${sum.failed} failed` : ''}${open ? '  ·  open' : ''}`
         const b2 = box(txt, hb.x1 + px(12), headY + headH * 0.45, o2); b2.x += b2.w / 2; b2.x0 += b2.w / 2; b2.x1 += b2.w / 2
-        draw(b2, '#9aa8cc', 0.9, o2)
+        hdr.push(b2); draw(b2, '#9aa8cc', 0.9, o2)
       }
     }
 
@@ -131,7 +133,8 @@ Stage.run(({ now, t, dt }) => {
       ctx.beginPath(); ctx.moveTo(x, axisY + (axisH ? axisH * 0.7 : 0)); ctx.lineTo(x, rowsBot); ctx.stroke()
       if (axisH && Stage.settings.labels !== 'off') {
         const o = { size: 10.5 }, lb = box(Stage.clock(s * 1000), x, axisY + axisH * 0.35, o)
-        if (lb.x0 >= X0 - px(8) || s === 0) draw(lb, '#7f8fb8', 0.9, o)
+        const nearNow = (open || helping) && Math.abs(x - xOf(now)) < lb.w / 2 + px(16)      // the "now" tag takes that spot
+        if ((lb.x0 >= X0 - px(8) || s === 0) && !nearNow) draw(lb, '#7f8fb8', 0.9, o)
       }
     }
 
@@ -219,7 +222,7 @@ Stage.run(({ now, t, dt }) => {
       else if (x1 + px(8) + w <= X1) b = box(text, x1 + px(8) + w / 2, cy, { ...o, maxWidth: cap })
       else if (x0 - px(8) - w >= X0) b = box(text, x0 - px(8) - w / 2, cy, { ...o, maxWidth: cap })
       else if (bw > px(60)) { b = box(text, x0 + bw / 2, cy, { ...o, maxWidth: bw - px(12) }); ink = '#080b16' }
-      if (b && !taken.some(k => overlaps(k, b, 0))) { taken.push(b); draw(b, on && ink !== '#080b16' ? '#ffffff' : ink, 1, o) }
+      if (b && !taken.some(k => overlaps(k, b, 0))) { taken.push(b); draw(b, on && ink !== '#080b16' ? '#ffffff' : ink, 1, { ...o, plate: !!h && ink !== '#080b16' }) }
     })
 
     // the now line (open turn) or the end of the turn
@@ -232,8 +235,12 @@ Stage.run(({ now, t, dt }) => {
     ctx.globalCompositeOperation = 'source-over'
     mark('now line', nx - px(2), axisY, nx + px(2), rowsBot)
     if ((open || helping) && mode === 'full' && Stage.settings.labels !== 'off') {
-      const o = { size: 10.5, weight: 700 }, b = box('now', nx, headY + headH * 0.45, o)
-      draw(b, '#ffffff', 0.95, o)
+      const o = { size: 10.5, weight: 700 }, a = box(`axis ${span >= 3600 ? span / 3600 + ' h' : span / 60 + ' min'}`, X1 - px(2), headY + headH * 0.45, o)
+      let b = null
+      const clash = q => hdr.some(k => overlaps(k, q, px(6))) || (Stage.settings.numbers === 'on' && overlaps({ x0: X1 - px(2) - a.w, x1: X1 - px(2), y0: a.y0, y1: a.y1 }, q, px(6)))
+      // keep clear of the header words: nudge it sideways a little, or leave it out
+      for (const dx of [0, px(30), -px(30), px(60)]) { const q = box('now', nx + dx, headY + headH * 0.45, o); if (!clash(q)) { b = q; break } }
+      if (b) draw(b, '#ffffff', 0.95, o)
     }
     if (mode !== 'tiny' && Stage.settings.numbers === 'on') {
       const o = { size: 10.5 }, b = box(`axis ${span >= 3600 ? span / 3600 + ' h' : span / 60 + ' min'}`, X1 - px(2), headY + headH * 0.45, o)

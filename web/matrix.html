@@ -313,8 +313,7 @@ Stage.run(({ now, t, dt }) => {
         const w0 = box(text, 0, 0, oo).w
         const b = box(text, W - m - w0 / 2, ly, oo)
         if (b.y1 > ground || taken.some(k => overlaps(k, b))) break
-        ctx.globalAlpha = 0.8; ctx.fillStyle = '#070912'; ctx.fillRect(b.x0 - px(3), b.y0, b.w + px(6), b.h)
-        taken.push(b); draw(b, col, 0.95, oo); ly += px(17)
+        taken.push(b); draw(b, col, 0.95, { ...oo, plate: true }); ly += px(19)
       }
     }
   }
