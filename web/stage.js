@@ -290,11 +290,11 @@ const Stage = (() => {
       ev(t0 + len, 'done')
     }
     ev(-41, 'prompt')
-    tool(-38, 'Read', '', 'sphere-demo/PLAN.md', 2)
+    tool(-38, 'Read', '', 'my-project/PLAN.md', 2)
     tool(-34, 'Grep', 'EventSource', undefined, 1.5)
-    tool(-30, 'Edit', '', 'sphere-demo/register.tsx', 3)
-    tool(-25, 'Edit', '', 'sphere-demo/register.tsx', 2)
-    tool(-21, 'Read', '', 'sphere-demo/server.js', 1)
+    tool(-30, 'Edit', '', 'my-project/register.tsx', 3)
+    tool(-25, 'Edit', '', 'my-project/register.tsx', 2)
+    tool(-21, 'Read', '', 'my-project/server.js', 1)
     tool(-17, 'Bash', 'npm run build && npm test')
     tool(-12, 'Agent', 'explore the repository')
     ev(-11.5, 'agent_start', { agent: 'h1', parent: 'd' + id, label: 'Explore the repository', type: 'Explore' })
@@ -307,9 +307,9 @@ const Stage = (() => {
     helper(-4.2, 'Read', '', 'package.json', 0.9)
     const steps = [['Read', '', 'src/scene.ts'], ['Grep', 'requestAnimationFrame'], ['Read', '', 'src/dots.ts'], ['Bash', 'git log --oneline'], ['Read', '', 'README.md'], ['Glob', 'tests/**']]
     steps.forEach((s, k) => setTimeout(() => { const i = 'h' + ++id; handle({ kind: 'tool', agent: 'h1', id: i, name: s[0], detail: s[1], file: s[2], t: Date.now() }); setTimeout(() => handle({ kind: 'tool_done', agent: 'h1', id: i, t: Date.now() }), 1800) }, 1500 + k * 2600))
-    tool(-8, 'Read', '', 'sphere-demo/scene.ts', 1.5, true)
+    tool(-8, 'Read', '', 'my-project/scene.ts', 1.5, true)
     ev(-5, 'usage', { ctx: 96000, out: 4200, model: 'claude-fable-5-2' })
-    tool(-0.8, 'Read', '', 'sphere-demo/nebula.html')
+    tool(-0.8, 'Read', '', 'my-project/nebula.html')
   }
 
   function connect() {
