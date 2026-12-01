@@ -388,6 +388,8 @@ const Stage = (() => {
   option('legend', 'Legend', { off: 'Off', on: 'On' })                  // a key of the kind colours, in a free corner
   option('text', 'Text size', { normal: 'Normal', large: 'Large' })     // large: labels about 1.25 times bigger
   option('failures', 'Failures', { fade: 'Fade', fixed: 'Until fixed', turn: 'Whole turn' })  // how long a failure stays red
+  option('history', 'History', { session: 'Session', last3: 'Last 3 turns', turn: 'This turn' })   // how many past turns are drawn (Stage.turns)
+  option('agents', 'Sub-agents', { full: 'Full', list: 'List', hidden: 'Hidden' })   // list: a compact roster instead of each design's own drawing
   option('motion', 'Motion', { full: 'Full', reduced: 'Reduced' })      // reduced: designs move less (Stage.calm)
   option('sound', 'Sound', { off: 'Off', on: 'On' })
   option('theme', 'Background', { navy: 'Navy', aubergine: 'Terminal', black: 'Black' })
@@ -595,7 +597,7 @@ const Stage = (() => {
   // ---- 3. Containment ------------------------------------------------------------------
   /** Records a drawn box. With ?check, one that leaves the panel is reported. */
   function mark(what, x0, y0, x1, y1) {
-    if (settings.legend === 'on' && drawn.length < 600) drawn.push({ x0, y0, x1, y1 })
+    if ((settings.legend === 'on' || settings.agents === 'list') && drawn.length < 600) drawn.push({ x0, y0, x1, y1 })
     if (!isCheck) return
     if (x0 < -0.5 || y0 < -0.5 || x1 > G.W + 0.5 || y1 > G.H + 0.5) G.overflow.add(what)
   }
@@ -653,6 +655,63 @@ const Stage = (() => {
   }
   const overlaps = (a, b, pad = 2) => a.x0 - pad < b.x1 && a.x1 + pad > b.x0 && a.y0 - pad < b.y1 && a.y1 + pad > b.y0
 
+  /** The turns a design may draw, by the History setting: the whole session, the last 3 turns, or the latest only.
+   *  It only limits what is drawn: counts, stats and the caption still use S.turns. */
+  const turns = () => settings.history === 'turn' ? S.turns.slice(-1) : settings.history === 'last3' ? S.turns.slice(-3) : S.turns
+  /** The helpers a design draws itself: all of them, or none when Sub-agents is List (the roster shows them) or Hidden. */
+  const keep = list => { const w = turns(); return list.filter(t => w.includes(t)) }     // a list of turns, cut to the History range
+  const helpers = () => settings.agents === 'full' ? [...S.agents.values()] : []
+  /** Motion setting: a count, strength or speed made smaller when the viewer asked for less movement (k is the share kept). */
+  const calmer = (n, k = 0.4) => settings.motion === 'reduced' ? n * k : n
+
+  /** The Sub-agents = List setting: one compact strip of the helpers working now (name, steps, failures, current step),
+   *  on plates, in the corner or edge with the least in the way: never over the top bar, the caption with its notes or
+   *  (when drawn) the legend. Drawn by endFrame, so every design shows the same strip. */
+  let rosterBox = null
+  function roster() {
+    rosterBox = null
+    const gs = [...S.agents.values()].filter(g => !g.end)
+    if (!gs.length) return
+    const o = { size: G.mode === 'full' ? 11.5 : 10.5, weight: 600 }
+    ctx.save()
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'source-over'; ctx.shadowBlur = 0
+    const hard = []
+    const r = bar && bar.getBoundingClientRect()
+    if (r && r.width) hard.push({ x0: r.left * G.DPR, y0: r.top * G.DPR, x1: r.right * G.DPR, y1: r.bottom * G.DPR })
+    if (G.caption) hard.push({ ...G.caption, y1: G.H })
+    const under = r && r.width ? r.bottom * G.DPR + px(6) : G.m
+    const rowH = px(o.size * 1.25 * textScale() + 6)
+    const most = G.mode === 'tiny' ? 1 : G.mode === 'compact' ? 2 : 4
+    const width = t => (ctx.font = font(o.size, o.weight), ctx.measureText(t).width)
+    let best = null
+    for (const nrows of [...new Set([Math.min(most, gs.length), Math.min(2, most, gs.length), 1])]) for (const wide of [0.62, 0.9]) {
+      const maxW = Math.min(G.W - 2 * G.m, Math.max(px(150), G.W * wide)) - px(10)
+      const shown = gs.slice(0, nrows), more = gs.length - shown.length
+      const rows = shown.map((g, i) => {
+        const tail = i === nrows - 1 && more > 0 ? ` · +${more} more` : ''
+        let text = agentTag(g, { ...o, maxWidth: maxW * 0.7 })
+        const room = maxW - width(text) - width(tail) - width(' · ')
+        const now = room > px(60) ? fit(agentNow(g).toLowerCase(), room) : ''
+        return { g, text: text + (now ? ' · ' + now : '') + tail }
+      })
+      const w = Math.max(...rows.map(k => width(k.text))) + px(10), h = rows.length * rowH
+      for (const [fx, fy] of [[1, 0], [0, under], [1, 1], [0, 1], [0.5, 0]]) {
+        const x0 = fx === 0.5 ? (G.W - w) / 2 : fx ? G.W - G.m - w : G.m, y0 = fy === 1 ? G.H - G.m - h : fy || G.m
+        const b = { x0, y0, x1: x0 + w, y1: y0 + h, rows, align: fx === 1 ? 'r' : fx === 0.5 ? 'c' : 'l' }
+        const score = hard.reduce((n, k) => n + (overlaps(k, b, px(6)) ? 1e12 : 0), 0) + drawn.reduce((n, k) => n + area(k, b), 0) + (nrows < Math.min(most, gs.length) ? 1e6 : 0)
+        if (!best || score < best.score) best = { ...b, score }
+      }
+    }
+    const b = best
+    rosterBox = { x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1 }
+    b.rows.forEach((k, i) => {
+      const y = b.y0 + rowH * (i + 0.5), w = width(k.text)
+      const cx = b.align === 'r' ? b.x1 - w / 2 - px(5) : b.align === 'c' ? (b.x0 + b.x1) / 2 : b.x0 + w / 2 + px(5)
+      draw(box(k.text, cx, y, { ...o, maxWidth: b.x1 - b.x0 }), k.g.cur ? KINDS[k.g.cur.kind].color : KINDS.agent.color, 0.95, { ...o, plate: true })
+    })
+    ctx.restore()
+  }
+
   /** The Legend setting: a small key of the kind colours on a plate, drawn over the design by endFrame.
    *  It tries each corner (and just under the top bar) as a column, a block of two rows or one row, never over the top bar or the
    *  caption with its notes, and takes the spot that covers the least of the labels drawn this frame. */
@@ -670,6 +729,7 @@ const Stage = (() => {
     const r = bar && bar.getBoundingClientRect()
     if (r && r.width) hard.push({ x0: r.left * G.DPR, y0: r.top * G.DPR, x1: r.right * G.DPR, y1: r.bottom * G.DPR })
     if (G.caption) hard.push({ ...G.caption, y1: G.H })
+    if (rosterBox) hard.push(rosterBox)
     let best = null
     for (const cols of [1, 3, 6]) {
       const rows = LEGEND.length / cols, w = cols * cell + (cols - 1) * colGap + pad * 2, h = rows * lh + pad * 2 - px(2)
@@ -700,6 +760,7 @@ const Stage = (() => {
 
   /** Call at the end of every frame (Stage.run does): draws the shared overlays, then records the check. */
   function endFrame() {
+    if (ctx && settings.agents === 'list') roster(); else rosterBox = null
     if (settings.legend === 'on' && ctx) legend()
     G.caption = null; drawn.length = 0
     if (!isCheck) return
@@ -708,7 +769,7 @@ const Stage = (() => {
     document.documentElement.dataset.mode = G.mode
   }
 
-  return { DESIGNS, run, sprite, light, halo, ring, settings, set, designSettings, background,
+  return { DESIGNS, run, turns, keep, helpers, calmer, sprite, light, halo, ring, settings, set, designSettings, background,
     /** Motion setting: true when the viewer asked for less movement. Read it each frame. */
     get calm() { return settings.motion === 'reduced' }, chrome, sound, KINDS, S, G, isDemo, isCheck, isMini, hash, clip, connect, tick, working, notes, failText, agentLine, agentNow, agentTag, agentPlate, contextShare, summary, clock, ease, spanText, mount, px, tx, font, mark, fit, box, draw, plate, overlaps, endFrame, on: fn => listeners.push(fn) }
 })()

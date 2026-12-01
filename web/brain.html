@@ -30,23 +30,30 @@ const COLOR = { ...Object.fromEntries(Object.entries(KINDS).map(([k, v]) => [k, 
 // where each kind of work sits (-1..1), so the web keeps its shape from one moment to the next
 const SPOT = { you: [-0.95, 0.05], find: [-0.5, -0.8], read: [0.15, -0.85], edit: [0.95, -0.12], run: [0.5, 0.72], web: [-0.62, 0.62], agent: [0.0, 0.05], other: [-0.1, 0.92] }
 const LINES = Object.fromEntries(ORDER.map(k => [k, hash(k)]))
-const cache = { at: 0, count: {}, trans: {}, max: 1, total: 0 }
+const cache = { at: 0, count: {}, trans: {}, max: 1, total: 0, lead: null, leadN: 0 }
 
 /** Counts of each kind and of each "a then b", from the order of the actions in every turn. */
 function habits(now) {
   // counted again only when the record has changed: a new turn, a new action, or a turn closing
-  const lt = S.turns[S.turns.length - 1], key = S.turns.length + ':' + (lt ? lt.n + ':' + lt.actions.length + ':' + (lt.end || 0) : '')
+  // History limits the neurons and fibres drawn to the turns in range; the totals in the numbers line still count the whole session
+  const lt = S.turns[S.turns.length - 1], key = Stage.settings.history + ':' + S.turns.length + ':' + (lt ? lt.n + ':' + lt.actions.length + ':' + (lt.end || 0) : '')
   if (key === cache.key) return cache
-  const count = {}, trans = {}
-  let max = 1, total = 0
-  const hop = (a, b) => { const k = a + '>' + b; trans[k] = (trans[k] || 0) + 1; max = Math.max(max, trans[k]); total++ }
+  const count = {}, trans = {}, every = {}
+  let max = 1, total = 0, lead = null
+  const range = Stage.turns()
   for (const tn of S.turns) {
+    const inside = range.includes(tn)
     let prev = 'you'
-    count.you = (count.you || 0) + 1
-    for (const a of tn.actions) { count[a.kind] = (count[a.kind] || 0) + 1; hop(prev, a.kind); prev = a.kind }
+    const hop = (a, b) => {
+      const k = a + '>' + b; every[k] = (every[k] || 0) + 1; total++
+      if (inside) { trans[k] = (trans[k] || 0) + 1; max = Math.max(max, trans[k]) }
+    }
+    if (inside) count.you = (count.you || 0) + 1
+    for (const a of tn.actions) { if (inside) count[a.kind] = (count[a.kind] || 0) + 1; hop(prev, a.kind); prev = a.kind }
     if (tn.end && tn.actions.length) hop(prev, 'you')
   }
-  Object.assign(cache, { at: now, key, count, trans, max, total })
+  for (const k in every) { const [a, b] = k.split('>'); if (a !== b && (!lead || every[k] > every[lead])) lead = k }       // the first of the most followed
+  Object.assign(cache, { at: now, key, count, trans, max, total, lead, leadN: lead ? every[lead] : 0 })
   return cache
 }
 
@@ -60,6 +67,7 @@ Stage.run(({ now, t, dt }) => {
   const hab = habits(now)
   const color = item ? (item.error ? RED : COLOR[item.kind]) : thinking ? '#b98cff' : '#7f8fb8'
   const shimmer = thinking ? 1 : 0
+  const calm = Stage.calm, wob = calm ? 0.35 : 1            // reduced motion: calmer waver, fewer drifting lights and sparks
   ctx.globalCompositeOperation = 'source-over'
 
   // ---- layout: shares of the panel ----------------------------------------------------------
@@ -115,7 +123,7 @@ Stage.run(({ now, t, dt }) => {
       f.path = u => bez(P, C, Q, u); f.mid = f.path(0.5)
     }
     const wid = px(0.8 + 5.5 * Math.sqrt(f.w)) * (mode === 'tiny' ? 0.7 : 1)
-    const wave = 0.75 + 0.25 * Math.sin(t * 3 - f.A.x * 0.01 - f.A.y * 0.01 + seed) * (1 + shimmer)
+    const wave = 0.75 + 0.25 * Math.sin(t * 3 - f.A.x * 0.01 - f.A.y * 0.01 + seed) * (1 + shimmer) * wob
     const grad = f.loop ? null : ctx.createLinearGradient(f.P[0], f.P[1], f.Q[0], f.Q[1])
     if (grad) { grad.addColorStop(0, A.c); grad.addColorStop(1, B.c) }
     const style = grad || A.c
@@ -123,8 +131,8 @@ Stage.run(({ now, t, dt }) => {
       ctx.beginPath()
       for (let i = 0; i <= steps; i++) {
         const u = i / steps, p = f.path(u), env = Math.sin(u * Math.PI)
-        const nx = Math.sin(u * 9 + t * 1.3 + seed + off * 3) * wid * 0.9 * off * env
-        const ny = Math.cos(u * 8 + t * 1.1 + seed * 2 + off * 2) * wid * 0.9 * off * env
+        const nx = Math.sin(u * 9 + t * 1.3 + seed + off * 3) * wid * 0.9 * off * env * wob
+        const ny = Math.cos(u * 8 + t * 1.1 + seed * 2 + off * 2) * wid * 0.9 * off * env * wob
         i ? ctx.lineTo(p[0] + nx, p[1] + ny) : ctx.moveTo(p[0] + nx, p[1] + ny)
       }
       ctx.stroke()
@@ -137,12 +145,12 @@ Stage.run(({ now, t, dt }) => {
     mark('fibre ' + f.key, k[0] - wid * 2, k[1] - wid * 2, k[2] + wid * 2, k[3] + wid * 2)
 
     // light drifting the way the work went; the more often, the more light and the faster
-    const packs = 1 + Math.min(4, Math.round(f.w * 4)), speed = (0.1 + 0.12 * f.w) * (1 + shimmer * 2.2)
+    const packs = Math.max(1, Math.round((1 + Math.min(4, Math.round(f.w * 4))) * (calm ? 0.5 : 1))), speed = (0.1 + 0.12 * f.w) * (1 + shimmer * 2.2) * (calm ? 0.6 : 1)
     for (let i = 0; i < packs; i++) {
       const u = (t * speed + hash(f.key + i)) % 1, p = f.path(u), fade = Math.sin(u * Math.PI)
       light(p[0], p[1], wid * 2.2 + px(2), f.A.c, 0.7 * fade); if (f.w > 0.15) light(p[0], p[1], wid * 0.9 + px(1), '#ffffff', 0.7 * fade)
     }
-    if (shimmer && hash(f.key + Math.floor(t * 2.5)) > 0.55) {          // thinking: sparks fire along fibres
+    if (shimmer && hash(f.key + Math.floor(t * 2.5)) > (calm ? 0.85 : 0.55)) {          // thinking: sparks fire along fibres
       const u = (t * 2.5) % 1, p = f.path(u)
       light(p[0], p[1], wid * 3 + px(3), '#b98cff', 0.9 * Math.sin(u * Math.PI))
     }
@@ -233,7 +241,7 @@ Stage.run(({ now, t, dt }) => {
   // helpers (sub-agents) bud off the agent neuron as small cells of their own:
   //   size = steps taken (log scale); core colour = the kind of step it is on now; strands = one per
   //   few steps, coloured by the mix of work so far; a ring goes out on every new step (red when one failed)
-  const helpers = [...S.agents.values()], used = new Set(helpers.map(g => g.bslot).filter(n => n != null))
+  const helpers = Stage.helpers(), used = new Set(helpers.map(g => g.bslot).filter(n => n != null))
   for (const g of helpers) if (g.bslot == null) { let n = 0; while (used.has(n)) n++; g.bslot = n; used.add(n); g.bs = 0 }   // each keeps a slot of its own around the agent neuron
   for (const g of helpers) {
     const P = nodes.agent || nodes.run || { x: cx, y: cy, r: base, ox: 0, oy: -1 }
@@ -262,7 +270,7 @@ Stage.run(({ now, t, dt }) => {
     mark('helper ' + g.label, x - br * 2.2, y - br * 2.2, x + br * 2.2, y + br * 2.2)
     buds.push({ x, y, br: br * 2, g, out })
   }
-  const busy = helpers.filter(g => !g.end)
+  const busy = [...S.agents.values()].filter(g => !g.end)
 
   // ---- words ---------------------------------------------------------------------------------------------------------------
   ctx.globalCompositeOperation = 'source-over'
@@ -335,7 +343,7 @@ Stage.run(({ now, t, dt }) => {
   draw(capBox, !item && !thinking && busy.length ? KINDS.agent.color : color, 1, co); Stage.notes(capBox)
   if (statsH) {
     y += capH * 0.5 + statsH * 0.5
-    const lead = fibres.filter(f => !f.loop).sort((a, b) => b.n - a.n)[0]
+    const lead = hab.lead && { a: hab.lead.split('>')[0], b: hab.lead.split('>')[1], n: hab.leadN }
     const parts = [`${hab.total} steps`, busy.length ? `${busy.length} helper${busy.length === 1 ? '' : 's'}, ${busy.reduce((n, g) => n + g.steps, 0)} steps` : null, lead ? `most followed: ${NAME[lead.a].toLowerCase()} → ${NAME[lead.b].toLowerCase()} ×${lead.n}` : null, S.ctx ? `context ${Math.round(cs.share * 100)}%` : null].filter(Boolean)
     const so = { size: 12 }
     ctx.font = font(12)

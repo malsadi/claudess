@@ -74,7 +74,8 @@ Stage.run(({ now, t, dt }) => {
   const color = item ? (item.error ? RED : KINDS[item.kind] ? KINDS[item.kind].color : '#dfe6ff') : thinking ? LILAC : '#7f8fb8'
   energy += ((item || thinking ? 1 : 0) - energy) * Math.min(1, dt * 3)
   dens += ((item || working ? 1 : 0.28) - dens) * Math.min(1, dt * 1.2)    // idle thins the rain to a drizzle
-  const beat = 0.5 + 0.5 * Math.sin(t * (energy > 0.5 ? 4.2 : 1.3))
+  const calm = Stage.calm, wob = calm ? 0.35 : 1     // reduced motion: thinner, slower rain, fewer sparks, softer flicker
+  const beat = 0.5 + 0.5 * wob * Math.sin(t * (energy > 0.5 ? 4.2 : 1.3))
 
   // ---- layout: all shares of the panel -------------------------------------------------
   const capH = px(tiny ? 18 : 26)
@@ -86,7 +87,7 @@ Stage.run(({ now, t, dt }) => {
   const fs = px(Math.max(tiny ? 9 : 10, Math.min(15, cssMin / 36)))
   const lh = fs * 1.22, colW = fs * 1.9
   // helpers: a band at the right of the panel, shared out evenly between the running helpers
-  const helpers = [...S.agents.values()], busy = helpers.filter(g => !g.end)
+  const helpers = Stage.helpers(), busy = [...S.agents.values()].filter(g => !g.end)
   const bandWant = helpers.length ? Math.min(helpers.length * colW * 3, (W - 2 * m) * 0.45) : 0
   bandF += (bandWant - bandF) * (Stage.isCheck ? 1 : Math.min(1, dt * 2.5))
   const bandW = bandF < 1 ? 0 : bandF, mainW = W - 2 * m - bandW
@@ -138,18 +139,18 @@ Stage.run(({ now, t, dt }) => {
   const heads = []
   for (const d of drops.values()) {
     const isActive = d.key === activeKey
-    const vis = d.want && (isActive || d.rank < Math.max(3, cap * dens)) ? 1 : 0
+    const vis = d.want && (isActive || d.rank < Math.max(3, cap * dens * (calm ? 0.6 : 1))) ? 1 : 0
     d.a += (vis - d.a) * Math.min(1, dt * 2.2)
     if (!d.want && d.a < 0.01) { drops.delete(d.key); continue }
     const rate = isActive ? 5.5 : 2.2 + 3.6 * Math.exp(-d.rank / 7)
-    d.y += lh * rate * (0.85 + 0.3 * hash(d.key + 's')) * (0.55 + 0.45 * dens) * dt
+    d.y += lh * rate * (0.85 + 0.3 * hash(d.key + 's')) * (0.55 + 0.45 * dens) * (calm ? 0.6 : 1) * dt
     const n = d.chars.length
     if (d.y - (n - 1) * lh > ground) d.y = top                      // lands, then falls again
     d.x = d.x == null ? slotX(d.slot) : d.x + (slotX(d.slot) - d.x) * Math.min(1, dt * 3)      // columns glide to their slot
     const x = d.x
     const base = isActive ? 1 : 0.32 + 0.5 * Math.exp(-d.rank / 9)
     const L = isActive ? 60 : d.unit * 2.4 + 6                       // how long the brightness trails behind the head
-    const flick = d.error ? 0.85 + 0.15 * Math.sin(t * 9 + hash(d.key) * 20) : 1
+    const flick = d.error ? 0.85 + 0.15 * wob * Math.sin(t * 9 + hash(d.key) * 20) : 1
     ctx.font = MONO(isActive ? fs * 1.2 : fs, isActive ? 700 : 500)
     ctx.fillStyle = d.color
     for (let i = n - 1; i >= 0; i--) {
@@ -188,7 +189,7 @@ Stage.run(({ now, t, dt }) => {
   }
 
   // thinking: a few lilac sparks drift down between the columns
-  if (thinking) for (let k = 0; k < 7; k++) {
+  if (thinking) for (let k = 0; k < (calm ? 3 : 7); k++) {
     const f = (t * 0.16 + k / 7) % 1
     const cyc = Math.floor(t * 0.16 + k / 7), x = left + colW * (1 + Math.floor(((k * 0.618 + cyc * 0.37) % 1) * (slots - 1)))   // between two columns
     const y = top + f * (ground - top)
@@ -249,7 +250,7 @@ Stage.run(({ now, t, dt }) => {
         for (let i = n - 1; i >= 0; i--) {
           const cy = c.y - (n - 1 - i) * lh, dist = n - 1 - i
           if (cy < top - lh || cy > ground + lh || c.chars[i] === ' ') continue
-          ctx.globalAlpha = out * Math.min(1, (cy - top) / (lh * 2)) * (0.25 + 0.75 * Math.exp(-dist / 7)) * (c.fail ? 0.8 + 0.2 * Math.sin(t * 9) : 1)
+          ctx.globalAlpha = out * Math.min(1, (cy - top) / (lh * 2)) * (0.25 + 0.75 * Math.exp(-dist / 7)) * (c.fail ? 0.8 + 0.2 * wob * Math.sin(t * 9) : 1)
           ctx.fillStyle = dist === 0 ? '#ffffff' : c.fail ? RED : c.color
           ctx.fillText(c.chars[i], x, cy)
         }

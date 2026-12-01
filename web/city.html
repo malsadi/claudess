@@ -76,6 +76,7 @@ Stage.run(({ now, t, dt }) => {
   const item = S.active && S.active.item
   const working = Stage.working()
   const thinking = working && !item
+  const wob = Stage.calm ? 0.35 : 1                // reduced motion: softer window flicker, blinks and sway
   const color = item ? (item.error ? RED : KINDS[item.kind].color) : thinking ? '#b98cff' : '#7f8fb8'
   const info = touches(now)
 
@@ -187,7 +188,7 @@ Stage.run(({ now, t, dt }) => {
     const { f, b, r, nW } = e
     const o = 0.17, w = 0.66, x0 = b.tx + o, y0 = b.ty + o, x1 = x0 + w, y1 = y0 + w, h = b.h
     const dom = e.edits * 2 > e.f.reads + e.f.edits ? WARM : COOL
-    const wave = thinking ? 0.18 * Math.sin(t * 3 - (b.tx + b.ty) * 0.9) : 0.05 * Math.sin(t * 0.8 + b.tx * 1.7)
+    const wave = thinking ? 0.18 * wob * Math.sin(t * 3 - (b.tx + b.ty) * 0.9) : 0.05 * wob * Math.sin(t * 0.8 + b.tx * 1.7)
     const bx0 = PX(x0, y1), bx1 = PX(x1, y0), by0 = PY(x0, y0, h), by1 = PY(x1, y1, 0)
     mark('building ' + f.name, bx0, by0, bx1, by1)
 
@@ -235,7 +236,7 @@ Stage.run(({ now, t, dt }) => {
       ctx.beginPath(); p.forEach((q, i) => i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])); ctx.closePath()
       if (la <= 0 || k >= seq.length) { ctx.globalAlpha = 0.9; ctx.fillStyle = isR ? '#161d3d' : '#10162f'; ctx.fill(); continue }
       const edit = seq[k] === 1
-      const flick = e.on ? 0.55 + 0.45 * Math.pow(Math.sin(t * (6 + (k % 3)) + k * 2.3), 2) : 0.9 + wave
+      const flick = e.on ? 0.55 + 0.45 * (1 - 0.7 * (Stage.calm ? 1 : 0)) * Math.pow(Math.sin(t * (6 + (k % 3)) + k * 2.3), 2) : 0.9 + wave
       ctx.globalAlpha = clamp(la * flick * (isR ? 1 : 0.85), 0, 1); ctx.fillStyle = edit ? '#ffc070' : '#78b2ff'; ctx.fill()
       spots.push([(p[0][0] + p[2][0]) / 2, (p[0][1] + p[2][1]) / 2, edit, la * flick])
     }
@@ -250,7 +251,7 @@ Stage.run(({ now, t, dt }) => {
 
     // a failed last action: a red warning light on the roof until a later one succeeds
     if (r.err) {
-      const blink = 0.5 + 0.5 * Math.sin(t * 6 + hash(f.path) * 6)
+      const blink = 0.5 + 0.5 * wob * Math.sin(t * 6 + hash(f.path) * 6)
       ctx.globalAlpha = 0.9; ctx.strokeStyle = '#8a93b8'; ctx.lineWidth = px(1.2)
       ctx.beginPath(); ctx.moveTo(roofX, roofY); ctx.lineTo(roofX, roofY - s * 0.4); ctx.stroke()
       ctx.globalCompositeOperation = 'lighter'
@@ -271,7 +272,7 @@ Stage.run(({ now, t, dt }) => {
   if (activeTop) {                                        // a beam from the roof, and a ring on the street
     const { x, y, h } = activeTop.roof, up = Math.max(10, y - aTop)
     const gr = ctx.createLinearGradient(0, y, 0, y - up); gr.addColorStop(0, color + '66'); gr.addColorStop(1, color + '00')
-    ctx.globalAlpha = 0.7 + 0.3 * Math.sin(t * 5); ctx.fillStyle = gr
+    ctx.globalAlpha = 0.7 + 0.3 * wob * Math.sin(t * 5); ctx.fillStyle = gr
     ctx.beginPath(); ctx.moveTo(x - s * 0.32, y); ctx.lineTo(x + s * 0.32, y); ctx.lineTo(x + s * 1.0, y - up); ctx.lineTo(x - s * 1.0, y - up); ctx.closePath(); ctx.fill()
     mark('beam', x - s, y - up, x + s, y)
     halo(x, y, s * 1.1, color, 0.55); light(x, y, s * 0.35, '#ffffff', 0.8)
@@ -308,7 +309,7 @@ Stage.run(({ now, t, dt }) => {
   // a failed action with no file (a command, a search) leaves a red scorch on the avenue until the same work succeeds
   noFile.forEach((a, i) => {
     const st = streetOf(groups[i % groups.length]), gx = st.gx0 + (st.gx1 - st.gx0) * (0.2 + 0.6 * hash('sc' + a.id)), x = PX(gx, st.gy), y = PY(gx, st.gy)
-    const blink = 0.5 + 0.5 * Math.sin(t * 5 + i)
+    const blink = 0.5 + 0.5 * wob * Math.sin(t * 5 + i)
     halo(x, y, s * (0.9 + 0.25 * blink), RED, 0.3 + 0.3 * blink)
     ctx.globalAlpha = 0.85; ctx.fillStyle = RED
     ctx.beginPath(); ctx.ellipse(x, y, s * 0.55, s * 0.27, 0, 0, TAU); ctx.fill()
@@ -339,7 +340,7 @@ Stage.run(({ now, t, dt }) => {
   // helpers (sub-agents): drones that circle above the city, each hanging a light over the city
   //   body size = steps taken (log scale); light and beam colour = the kind of step it is on now;
   //   the bar under it = the mix of work so far; a ring spreads on every new step (red when one failed)
-  const helpers = [], hl = [...S.agents.values()]
+  const helpers = [], hl = Stage.helpers()
   const hs = Math.min(s, Math.min(G.W, G.H) * 0.045)             // a drone keeps its size when the city is only a few big buildings
   hl.forEach((g, ai) => {
     const out = g.end ? Math.max(0, 1 - (now - g.end) / 800) : Math.min(1, (now - g.start) / 800)
@@ -373,7 +374,7 @@ Stage.run(({ now, t, dt }) => {
     mark('helper ' + g.label, x - ds * 1.8, y - ds * 1.4, x + ds * 1.8, y + ds * 1.8)
     helpers.push({ x, y, ds: ds * 1.8, g, out }); live.push({ x0: x - ds * 1.8, y0: y - ds * 1.5, x1: x + ds * 1.8, y1: y + ds * 1.9 })
   })
-  const busy = hl.filter(g => !g.end)
+  const busy = [...S.agents.values()].filter(g => !g.end)
   for (const r of S.ripples) {                            // a ring where an action just finished
     const e = list.find(q => q.f.path === r.item.file)
     const ph = (now - r.start) / 1100

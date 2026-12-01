@@ -72,7 +72,7 @@ function water(pts, color, alpha, phase, seed) {
     ctx.beginPath(); pts.forEach((p, i) => { const x = p.x + p.nx * p.w * 0.5 * s, y = p.y + p.ny * p.w * 0.5 * s; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y) }); ctx.stroke()
   }
   ctx.setLineDash([])
-  const specks = Math.min(14, 3 + Math.round(wMax / px(5)))
+  const specks = Math.round(Math.min(14, 3 + Math.round(wMax / px(5))) * (Stage.calm ? 0.5 : 1))
   for (let i = 0; i < specks; i++) {                         // specks riding the lanes
     const f = ((phase * (0.09 + 0.07 * rnd(seed + i * 11)) + rnd(seed + i)) % 1 + 1) % 1
     const p = at(pts, f), s = (rnd(seed + i * 13) - 0.5) * 1.6 + Math.sin(phase * 2 + i) * 0.06
@@ -91,7 +91,8 @@ Stage.run(({ now, t, dt }) => {
   const labels = Stage.settings.labels, nums = Stage.settings.numbers === 'on'
   const share = Stage.contextShare().share
   const color = item ? (item.error ? RED : (KINDS[item.kind] || KINDS.other).color) : thinking ? '#b98cff' : '#7f8fb8'
-  phase += dt * (open ? (item ? 1.6 : 1.1) : 0.5)
+  const calm = Stage.calm, wob = calm ? 0.35 : 1          // reduced motion: slower flow, fewer specks and spray, softer pulses
+  phase += dt * (open ? (item ? 1.6 : 1.1) : 0.5) * (calm ? 0.45 : 1)
 
   // ---- layout: flow runs left to right; positions are shares of the panel -----------------
   const capH = px(mode === 'tiny' ? 20 : 30)
@@ -180,7 +181,7 @@ Stage.run(({ now, t, dt }) => {
   const rc = Math.min(Math.min(B, Lw) * (0.04 + 0.07 * Math.sqrt(share)) + wSum * 0.2, (xC - left) / 2.8), rc0 = rc * 0.5
   // ---- helpers: tributaries from the left edge, alternating above and below the river ---------------
   // width = steps taken (log scale); colour = the kind of step now running; a swell runs down on each new step
-  const helpers = [...S.agents.values()], busy = helpers.filter(g => !g.end)
+  const helpers = Stage.helpers(), busy = [...S.agents.values()].filter(g => !g.end)
   const rowH = Math.min(px(mode === 'full' ? 46 : 38), Math.max(px(12), (B - Wc) / 2 / Math.max(1, Math.ceil(helpers.length / 2))))
   const trib = []
   helpers.forEach((g, i) => {
@@ -212,7 +213,7 @@ Stage.run(({ now, t, dt }) => {
 
   ctx.globalCompositeOperation = 'lighter'
   // Claude: the confluence; its glow is the context in use
-  halo(xC, cy, rc * 2.6, '#6b7fe0', 0.1 + 0.05 * Math.sin(t * 0.9) + (item ? 0.08 : 0))
+  halo(xC, cy, rc * 2.6, '#6b7fe0', 0.1 + 0.05 * wob * Math.sin(t * 0.9) + (item ? 0.08 : 0))
 
   // the source and the streams
   water(src, '#dfe6ff', open ? 0.9 : 0.5, phase, 1)
@@ -223,10 +224,10 @@ Stage.run(({ now, t, dt }) => {
   // thinking: water circles in the confluence
   if (thinking || !turn) for (let j = 0; j < 9; j++) {
     const a = t * (0.9 + j * 0.13) + j * 2.1, r = rc * (0.3 + 0.7 * rnd(j))
-    light(xC + Math.cos(a) * r * 1.1, cy + Math.sin(a) * r * 0.7, px(4), color, 0.35 + 0.4 * Math.sin(t * 3 + j) ** 2)
+    light(xC + Math.cos(a) * r * 1.1, cy + Math.sin(a) * r * 0.7, px(4), color, 0.35 + 0.4 * wob * Math.sin(t * 3 + j) ** 2)
   }
   for (const r of [0, 0.5]) if (open) ring(xC, cy, rc * (0.4 + ((t * 0.5 + r) % 1) * 1.3), color, (1 - ((t * 0.5 + r) % 1)) * 0.4, px(1.2))
-  light(xC, cy, rc * 1.1, '#ffffff', 0.35 + (item || thinking ? 0.25 * Math.sin(t * 4) ** 2 : 0))
+  light(xC, cy, rc * 1.1, '#ffffff', 0.35 + (item || thinking ? 0.25 * wob * Math.sin(t * 4) ** 2 : 0))
   mark('claude', xC - rc * 2.6, cy - rc * 2.6, xC + rc * 2.6, cy + rc * 2.6)
 
   // the source pool: where the request entered
@@ -272,10 +273,10 @@ Stage.run(({ now, t, dt }) => {
     if (s.running) for (let j = 0; j < 3; j++) { const u = (t * 0.7 + j / 3) % 1; ring(s.x, s.y, s.r * (1 + u * 3.2), col, (1 - u) * 0.6, px(1.2)) }
     if (on && head && !head.branch === false) ring(s.x, s.y, s.r * (1.2 + ((t * 1.4) % 1) * 2), '#ffffff', 0.5 * (1 - ((t * 1.4) % 1)), px(1))
     if (s.failed) {                                           // rapids: white water where it failed
-      const hot = 0.6 + 0.4 * Math.sin(t * 9 + s.y)
+      const hot = 0.6 + 0.4 * wob * Math.sin(t * 9 + s.y)
       ring(s.x, s.y, s.r * 2.2, RED, hot, px(1.6))
       halo(s.x, s.y, s.r * 4, RED, 0.25 * hot)
-      for (let j = 0; j < 18; j++) {
+      for (let j = 0; j < (calm ? 8 : 18); j++) {
         const f = 0.62 + 0.38 * rnd(j + s.y * 0.01)
         const p = at(s.path, f)
         const jit = Math.sin(t * (7 + j) + j * 3.1) * Math.max(px(3), p.w * 0.7)
@@ -355,7 +356,7 @@ Stage.run(({ now, t, dt }) => {
   }
   if (mode === 'full' && nums && busy.length) {
     const so = { size: 10.5 }
-    draw(box(`${busy.length} helper${busy.length === 1 ? '' : 's'}, ${busy.reduce((n, g) => n + g.steps, 0)} steps  ·  width = steps taken`, W, m + px(22), so), '#8ea0d0', 0.6, so)
+    draw(box(`${busy.length} helper${busy.length === 1 ? '' : 's'}, ${busy.reduce((n, g) => n + g.steps, 0)} steps${helpers.length ? '  ·  width = steps taken' : ''}`, W, m + px(22), so), '#8ea0d0', 0.6, so)
   }
 })
 </script></body></html>

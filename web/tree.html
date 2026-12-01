@@ -88,8 +88,9 @@ Stage.run(({ now, t, dt }) => {
   const item = S.active && S.active.item
   const working = Stage.working(), thinking = working && !item
   const color = item ? (item.error ? RED : KINDS[item.kind].color) : thinking ? LILAC : '#7f8fb8'
-  const beat = 0.5 + 0.5 * Math.sin(t * (item || thinking ? 4.2 : 1.1))
-  const wind = Math.sin(t * 0.5) * 0.6 + Math.sin(t * 1.3 + 2) * 0.4
+  const wob = Stage.calm ? 0.35 : 1                 // reduced motion: less wind, softer pulses
+  const beat = 0.5 + 0.5 * wob * Math.sin(t * (item || thinking ? 4.2 : 1.1))
+  const wind = (Math.sin(t * 0.5) * 0.6 + Math.sin(t * 1.3 + 2) * 0.4) * wob
 
   // ---- layout: shares of the panel ----------------------------------------------------
   const capH = px(tiny ? 18 : 26)
@@ -106,7 +107,7 @@ Stage.run(({ now, t, dt }) => {
   const margin = rmaxLeaf * 3.4
 
   // ---- the trunk: taller with each turn, thicker with the context ---------------------------
-  const shown = S.turns.slice(-maxN)
+  const shown = Stage.turns().slice(-maxN)           // History: only the branches of the turns in range are drawn (the trunk still counts every turn)
   const wantLen = Ht * (0.42 + 0.4 * Math.min(1, S.turns.length / maxN))
   trunkLen = trunkLen ? smooth(trunkLen, wantLen, Math.min(1, dt * 1.2)) : wantLen
   const gw = Math.max(px(3), Math.min(W, H) * (0.012 + 0.02 * cs.share))
@@ -290,7 +291,7 @@ Stage.run(({ now, t, dt }) => {
     const col = ac.error ? WITHER : KINDS[ac.kind].color
     let x = L0.x, y = L0.y, ang
     const base0 = { x, y }
-    const sw = Math.sin(t * 1.3 + L0.j * 1.7 + b.idx) * 0.1 * (0.6 + Math.abs(wind)) + wind * 0.06
+    const sw = Math.sin(t * 1.3 + L0.j * 1.7 + b.idx) * 0.1 * wob * (0.6 + Math.abs(wind)) + wind * 0.06
     if (ac.error) {
       if (old >= 4) {                                                   // long failed: it has fallen to the ground
         const gx = cx + (hash(ac.id + 'f') - 0.5) * Math.min(W * 0.8, Ht * 1.4), gy = ground - px(1.5)
@@ -323,7 +324,7 @@ Stage.run(({ now, t, dt }) => {
   }
 
   // ---- saplings: one per helper, on the ground beside the tree -----------------------------------------
-  const helpers = [...S.agents.values()], busy = helpers.filter(g => !g.end), CAP = 14, shoots = []
+  const helpers = Stage.helpers(), busy = [...S.agents.values()].filter(g => !g.end), CAP = 14, shoots = []
   const sh = Math.min(Ht * 0.34, px(170)), sp2 = sh / (CAP + 1), halfW = W / 2 - m - rmaxLeaf * 1.5
   helpers.forEach((g, i) => {
     if (g.gk == null) { g.gk = []; g.gf = []; g.gid = []; g.gb = []; g.gq = 0; g.gfp = 0; g.gh = 0 }
@@ -368,7 +369,7 @@ Stage.run(({ now, t, dt }) => {
       mark('twig', Math.min(ax, ex) - r, Math.min(ay, ey) - r, Math.max(ax, ex) + r, Math.max(ay, ey) + r)
     }
     ctx.globalCompositeOperation = 'lighter'                                    // the bud at the tip: the step now running, or lilac while it thinks
-    const live = !g.end, bud = r * (0.7 + 0.3 * (live ? 0.5 + 0.5 * Math.sin(t * 5) : 0) + 0.6 * pulse)
+    const live = !g.end, bud = r * (0.7 + 0.3 * (live ? 0.5 + 0.5 * wob * Math.sin(t * 5) : 0) + 0.6 * pulse)
     halo(tipS.x, tipS.y, bud * 3, g.cur || g.end ? col : LILAC, 0.3 * out); light(tipS.x, tipS.y, bud, g.cur || g.end ? col : LILAC, 0.9 * out)
     if (pulse > 0) { const f = 1 - pulse, q = Math.min(1, f * 1.4); light(sx0 + sw2 * q * q * (1 - 0), ground - q * g.gh, Math.max(px(3), stemW), col, 0.9 * pulse * out) }   // light climbs the stem on a new step
     ctx.globalCompositeOperation = 'source-over'

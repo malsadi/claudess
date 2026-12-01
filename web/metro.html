@@ -75,7 +75,8 @@ Stage.run(({ now, t, dt }) => {
   else if (turn && open && !item && S.queue.length) acts = acts.slice(0, Math.max(0, acts.length - S.queue.length))
 
   // ---- helpers: each one's steps, as the engine recorded them ------------------------------------------------
-  const hs = [...S.agents.values()]
+  const hsAll = [...S.agents.values()], hs = Stage.helpers()      // hs: those drawn as branch lines (none for Sub-agents = List or Hidden)
+  const wob = Stage.calm ? 0.35 : 1                              // reduced motion: softer pulses and sway
   for (const g of hs) {
     const key = g.steps + ':' + g.fails                  // its stations are its real steps, in order, from the engine's record
     if (g.mkey !== key) {
@@ -84,7 +85,7 @@ Stage.run(({ now, t, dt }) => {
       while (g.mt.length < Math.min(600, g.steps)) g.mt.unshift({ k: 'other' })      // older than the record keeps: counted, uncoloured
     }
   }
-  const hbusy = hs.filter(g => !g.end)
+  const hbusy = hsAll.filter(g => !g.end)
   const hsteps = hbusy.reduce((n, g) => n + g.steps, 0)
   const hword = `${hbusy.length} helper${hbusy.length === 1 ? '' : 's'}`
 
@@ -131,7 +132,7 @@ Stage.run(({ now, t, dt }) => {
     const last = lastOf[k]
     const ext = dogleg(last.x, last.y, xEnd, y)
     ctx.strokeStyle = col; ctx.lineWidth = lw
-    ctx.globalAlpha = 0.22 + 0.05 * Math.sin(t * 0.8); stroke(ext)
+    ctx.globalAlpha = 0.22 + 0.05 * wob * Math.sin(t * 0.8); stroke(ext)
     ctx.globalAlpha = 0.5; ctx.lineWidth = px(1.5); ctx.beginPath(); ctx.moveTo(xEnd, y - lw); ctx.lineTo(xEnd, y + lw); ctx.stroke()   // end of line
     mark('track', last.x, y - lw, xEnd + 1, y + lw)
   }
@@ -157,7 +158,7 @@ Stage.run(({ now, t, dt }) => {
   for (const s of st) {
     const on = item === s.a, run = !s.a.end
     ctx.globalCompositeOperation = 'lighter'
-    if (on) { halo(s.x, s.y, rs * 5, color, 0.35 + 0.15 * Math.sin(t * 5)); for (let j = 0; j < 2; j++) { const u = (t * 0.9 + j / 2) % 1; ring(s.x, s.y, rs * (1.3 + u * 2.6), color, (1 - u) * 0.7, px(1.4)) } }
+    if (on) { halo(s.x, s.y, rs * 5, color, 0.35 + 0.15 * wob * Math.sin(t * 5)); for (let j = 0; j < (Stage.calm ? 1 : 2); j++) { const u = (t * 0.9 + j / 2) % 1; ring(s.x, s.y, rs * (1.3 + u * 2.6), color, (1 - u) * 0.7, px(1.4)) } }
     if (run) ring(s.x, s.y, rs * (1.4 + ((t * 0.8 + s.i) % 1) * 1.8), LINE[s.k], 0.5 * (1 - ((t * 0.8 + s.i) % 1)), px(1))
     ctx.globalCompositeOperation = 'source-over'
     ctx.globalAlpha = 1; ctx.fillStyle = s.a.error ? '#3a0c12' : s.arrived ? '#f4f7ff' : '#0c1122'
@@ -205,7 +206,7 @@ Stage.run(({ now, t, dt }) => {
       ctx.globalCompositeOperation = 'source-over'
     }
     if (!g.end) {                                         // a small train waits at the tip, in the colour of the step it is on
-      const L = px(mode === 'tiny' ? 9 : 13), Wd = L * 0.4, tx = lastX + Math.min(pitch, px(14)) * (0.8 + 0.2 * Math.sin(t * 2))
+      const L = px(mode === 'tiny' ? 9 : 13), Wd = L * 0.4, tx = lastX + Math.min(pitch, px(14)) * (0.8 + 0.2 * wob * Math.sin(t * 2))
       ctx.fillStyle = '#e9eeff'; ctx.globalAlpha = 1; ctx.beginPath(); ctx.roundRect(tx - L / 2, hy - Wd / 2, L, Wd, Wd * 0.4); ctx.fill()
       ctx.fillStyle = col; ctx.fillRect(tx - L * 0.3, hy - Wd * 0.18, L * 0.6, Wd * 0.36)
       ctx.globalCompositeOperation = 'lighter'; light(tx + L / 2, hy, Wd * 1.6, col, 0.8); ctx.globalCompositeOperation = 'source-over'
@@ -240,7 +241,7 @@ Stage.run(({ now, t, dt }) => {
     const k = st.length ? st[st.length - 1].k : null, y = k ? laneY(k) : (mapT + mapB) / 2
     const x = st.length ? Math.min(xEnd - rs * 2, st[st.length - 1].x + colStep) : xT + colStep
     ctx.globalCompositeOperation = 'lighter'
-    const b = 0.5 + 0.5 * Math.sin(t * 4)
+    const b = 0.5 + 0.5 * wob * Math.sin(t * 4)
     halo(x, y, rs * 4, AMBER, 0.3 * b); light(x, y, rs * 1.3, AMBER, 0.5 + 0.5 * b)
     ctx.globalCompositeOperation = 'source-over'
     ctx.globalAlpha = 0.6; ctx.strokeStyle = AMBER; ctx.lineWidth = px(1.4); ctx.beginPath(); ctx.arc(x, y, rs, 0, 7); ctx.stroke()
@@ -331,7 +332,7 @@ Stage.run(({ now, t, dt }) => {
   let rowOfActive = null
   list.forEach((a, i) => {
     const y = row0 + rowH * (i + 0.5), on = item === a, col = a.error ? RED : LINE[kindOf(a)]
-    if (on) { ctx.globalAlpha = 0.16 + 0.06 * Math.sin(t * 5); ctx.fillStyle = col; ctx.fillRect(bx + px(3), y - rowH / 2, bw - px(6), rowH); rowOfActive = { y } }
+    if (on) { ctx.globalAlpha = 0.16 + 0.06 * wob * Math.sin(t * 5); ctx.fillStyle = col; ctx.fillRect(bx + px(3), y - rowH / 2, bw - px(6), rowH); rowOfActive = { y } }
     let x = bx + pad
     const so = { size: mode === 'tiny' ? 10.5 : 11.5, weight: on ? 700 : 500 }
     if (showTime && labels !== 'off') { draw(lbox(clockAt(a.start), x, y, so), '#8c97b8', 0.9, so); x += px(62) }

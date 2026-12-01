@@ -117,5 +117,15 @@ Every number, plainly, as a printed log.
 - **Labels in tight spaces:** a name is shortened before its step count is; when no label
   fits at all, the bare count is shown on a small plate beside the shape. Helper labels sit on a
   dark rounded plate (`Stage.draw(..., { plate: true })`) so they read on any background.
+- **History** (setting): session, last 3 turns or this turn limits the past turns a design draws
+  (Constellation's older charts, Nebula's seals, Radar's afterglow, Orchestra's history rows,
+  Waterfall's earlier strips, Growing Tree's branches, Aquarium's pearls, Neural Web's neurons and
+  fibres). Metro Map, Flow River, Code City, Code Rain and Mission Control show one turn or the
+  whole session by nature and ignore it. Counts, numbers lines and the caption are never limited.
+- **Sub-agents** (setting): `list` hides each design's own helper drawing and shows one compact
+  roster from `stage.js` instead (name, steps, failures, current step) in the corner with the least
+  in the way, clear of the top bar, the caption and the legend; `hidden` draws no helpers.
+- **Motion** (setting): reduced lowers particle counts and slows flow, rain, wind and string swing,
+  and softens shimmer and pulses, in every design; no colour, size, count or failure mark changes.
 
 To write a design of your own, see [ARCHITECTURE.md](ARCHITECTURE.md).

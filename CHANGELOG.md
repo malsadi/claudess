@@ -17,6 +17,16 @@ and versions follow [Semantic Versioning](https://semver.org).
   bigger; **Failures** chooses how long a failure stays red (fade as before, until that very work
   succeeds, or for the whole turn); **Pace** gains **live**, which shows each action for about
   250 ms and never falls behind; **Motion** reduced asks the designs to move less.
+- Two more settings for every design. **History** (session, last 3 turns, this turn) limits how many
+  past turns are drawn: Constellation's older charts, Nebula's seals, Radar's afterglow, Orchestra's
+  history rows, Waterfall's earlier strips, Growing Tree's branches, Aquarium's pearls and Neural
+  Web's neurons and fibres; counts, numbers lines and the caption still cover the whole session.
+  **Sub-agents** (full, list, hidden): list replaces each design's own helper drawing with one
+  compact roster in a free spot (name, steps, failures and current step, never over the top bar,
+  the caption or the legend); hidden draws no helpers.
+- **Motion** reduced now works in every design: fewer particles and sparks, softer shimmer and
+  pulses, slower flow and rain, and gentler wind, rays and string swing. Everything that carries
+  information (colours, counts, sizes, failures) is unchanged.
 - The Settings panel can hold rows for one design, under "This design", and scrolls inside small
   windows. A design's own choices are saved as `<design>.<key>` beside the others, and changing one
   row no longer overwrites rows saved from other designs.

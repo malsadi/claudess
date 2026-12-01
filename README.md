@@ -114,7 +114,9 @@ and apply to every design. The first choice of each row is the default.
 | Legend | off · on | A small key of the colours (read, edit, run, find, agent, failed) in a free corner |
 | Text size | normal · large | Large draws every label about 1.25 times bigger |
 | Failures | fade · until fixed · whole turn | How long a failure stays red: until related work succeeds, until that very work succeeds, or for the whole turn |
-| Motion | full · reduced | Reduced asks the designs to move less |
+| History | session · last 3 turns · this turn | How many past turns are drawn (older charts, seals, afterglow, history rows, branches, pearls); counts and the caption always cover the whole session |
+| Sub-agents | full · list · hidden | Full is each design's own drawing of helpers; list swaps it for one compact roster (name, steps, failures, current step) in a free spot; hidden draws no helpers |
+| Motion | full · reduced | Reduced makes the designs move less: fewer particles, softer shimmer and pulses, slower flow, nothing that carries information is removed |
 | Sound | off · on | A soft tick per action and a chime when a turn ends |
 | Background | navy · terminal · black | The colour behind the picture |
 

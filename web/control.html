@@ -51,6 +51,7 @@ Stage.run(({ now, t, dt }) => {
   const color = item ? (item.error ? RED : KINDS[item.kind].color) : thinking ? '#b98cff' : GREY
   const share = Stage.contextShare()
   const showNum = Stage.settings.numbers === 'on'
+  const wob = Stage.calm ? 0.35 : 1                 // reduced motion: softer pulses
   const lab = Stage.settings.labels
   const nameOf = (s, i, p) => lab === 'off' ? p + ' ' + (i + 1) : s
 
@@ -77,7 +78,7 @@ Stage.run(({ now, t, dt }) => {
 
   // ---- the sections: a title, how tall each level of detail is, and how to draw it -----------------
   const secs = []
-  const add = s => secs.push(s)
+  const add = s => { if (s.id === 'agents' && Stage.settings.agents !== 'full') return; secs.push(s) }      // Sub-agents = List or Hidden: no helper section (the roster shows them)
 
   add({ id: 'now', title: 'NOW', maxL: 1, h: l => T + u * 28 + (l ? R : 0),
     draw(x, y, w, l) {
@@ -118,7 +119,7 @@ Stage.run(({ now, t, dt }) => {
         ctx.globalAlpha = 0.2; ctx.fillStyle = GREY; ctx.fillRect(x, ly + lh, w, u)
         for (const a of tActs) {
           const a0 = x + w * (a.start - turn.start) / span, a1 = Math.max(a0 + u * 2, x + w * ((a.end || now) - turn.start) / span)
-          ctx.globalAlpha = a.end ? 0.75 : 0.6 + 0.4 * Math.sin(t * 6); ctx.fillStyle = a.error ? RED : KINDS[a.kind].color
+          ctx.globalAlpha = a.end ? 0.75 : 0.6 + 0.4 * wob * Math.sin(t * 6); ctx.fillStyle = a.error ? RED : KINDS[a.kind].color
           ctx.fillRect(a0, ly, Math.min(x + w, a1) - a0, lh)
         }
         mark('lane', x, ly, x + w, ly + lh + u)
@@ -144,7 +145,7 @@ Stage.run(({ now, t, dt }) => {
   const actTickBar = (x, y, w, list, h, pitchMax) => {
     const pitch = clamp(w / Math.max(12, list.length), u * 2.5, pitchMax), fits = Math.max(1, Math.floor(w / pitch))
     list.slice(-fits).forEach((a, i) => {
-      ctx.globalAlpha = a.end ? 0.85 : 0.55 + 0.45 * Math.sin(t * 6); ctx.fillStyle = a.error ? RED : KINDS[a.kind].color
+      ctx.globalAlpha = a.end ? 0.85 : 0.55 + 0.45 * wob * Math.sin(t * 6); ctx.fillStyle = a.error ? RED : KINDS[a.kind].color
       ctx.fillRect(x + i * pitch, y, Math.max(u, pitch * 0.68), h)
     })
     mark('ticks', x, y, x + w, y + h)
@@ -254,7 +255,7 @@ Stage.run(({ now, t, dt }) => {
         const barX = x + nameW + u * 10, barW = vb.x0 - u * 10 - barX
         if (barW > u * 16) {
           const len = Math.max(u * 3, barW * durOf(a) / maxD)
-          ctx.globalAlpha = a.end ? 0.7 : 0.6 + 0.4 * Math.sin(t * 6); ctx.fillStyle = a.error ? RED : KINDS[a.kind].color
+          ctx.globalAlpha = a.end ? 0.7 : 0.6 + 0.4 * wob * Math.sin(t * 6); ctx.fillStyle = a.error ? RED : KINDS[a.kind].color
           ctx.fillRect(barX, cy - u * 2, len, u * 4)
           ctx.globalAlpha = 0.18; ctx.fillStyle = GREY; ctx.fillRect(barX, cy + u * 3, barW, u)
           mark('slow bar', barX, cy - u * 2, barX + barW, cy + u * 4)
@@ -340,7 +341,7 @@ Stage.run(({ now, t, dt }) => {
   }
   // a heartbeat in the corner: the panel is alive even when idle
   if (mode !== 'tiny') {
-    const hb = 0.5 + 0.5 * Math.sin(t * (item ? 5 : 1.2))
+    const hb = 0.5 + 0.5 * wob * Math.sin(t * (item ? 5 : 1.2))
     ctx.globalCompositeOperation = 'lighter'
     light(W - m - u * 6, top - u * 12, u * 6, color, 0.35 + 0.5 * hb)
     ctx.globalCompositeOperation = 'source-over'

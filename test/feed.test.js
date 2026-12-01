@@ -158,6 +158,15 @@ test('settings keep the new global rows, with their exact values', () => {
   assert.deepEqual(cleanSettings({ failures: 'forever', pace: 'turbo', legend: true, text: 'huge', motion: 'none' }), {}, 'unknown values are dropped');
 });
 
+test('settings keep the history and sub-agents rows, with their exact values', () => {
+  const all = { history: 'last3', agents: 'list' };
+  assert.deepEqual(cleanSettings(all), all);
+  for (const [k, v] of [['history', 'session'], ['history', 'last3'], ['history', 'turn'], ['agents', 'full'], ['agents', 'list'], ['agents', 'hidden']])
+    assert.deepEqual(cleanSettings({ [k]: v }), { [k]: v }, `${k}=${v}`);
+  assert.deepEqual(cleanSettings({ history: 'all', agents: 'on' }), {}, 'unknown values are dropped');
+  assert.deepEqual(cleanSettings({ history: 'TURN', agents: 'hidden ' }), {}, 'exact values only');
+});
+
 test('settings keep namespaced design rows, and drop unknown designs, keys and values', () => {
   const design = {
     'nebula.span': '1m', 'radar.span': '5m', 'orchestra.span': 'auto', 'timeline.span': '5m',
@@ -190,13 +199,13 @@ test('a full settings object, with every row at its longest value, is saved', as
   t.after(() => feed.close().then(() => fs.rmSync(dir, { recursive: true, force: true })));
   const full = {
     layout: 'full', pace: 'normal', labels: 'short', numbers: 'off', sound: 'off', theme: 'aubergine',
-    failures: 'fixed', legend: 'off', text: 'normal', motion: 'reduced',
+    failures: 'fixed', legend: 'off', text: 'normal', motion: 'reduced', history: 'last3', agents: 'hidden',
     'nebula.span': 'auto', 'radar.span': 'auto', 'orchestra.span': 'auto', 'timeline.span': 'auto',
     'metro.board': 'compact', 'control.scope': 'session', 'control.sections': 'essentials',
     'river.width': 'count', 'matrix.text': 'horizontal', 'tree.withering': 'stay',
   };
   // pretty-printed and padded with rows the feed drops, as a later page might send
-  const body = JSON.stringify({ ...full, history: 'everything-for-now', agents: 'all-of-them-shown' }, null, 2);
+  const body = JSON.stringify({ ...full, pad: 'everything-for-now', other: 'all-of-them-shown' }, null, 2);
   assert.ok(body.length < 4096 / 2, `the whole object (${body.length} bytes) uses under half the 4096-byte cap, leaving room for more rows`);
   assert.equal((await request(feed, 'POST', '/settings', body)).status, 204);
   assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), full);

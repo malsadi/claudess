@@ -37,6 +37,7 @@ const SPAN = ['auto', '1m', '5m'];
 const ALLOWED = { layout: ['side', 'top', 'full'], pace: ['fast', 'normal', 'slow', 'live'], labels: ['full', 'short', 'off'],
   numbers: ['on', 'off'], sound: ['off', 'on'], theme: ['navy', 'aubergine', 'black'],
   failures: ['fade', 'fixed', 'turn'], legend: ['off', 'on'], text: ['normal', 'large'], motion: ['full', 'reduced'],
+  history: ['session', 'last3', 'turn'], agents: ['full', 'list', 'hidden'],
   'nebula.span': SPAN, 'radar.span': SPAN, 'orchestra.span': SPAN, 'timeline.span': SPAN,
   'metro.board': ['on', 'compact', 'off'], 'control.scope': ['session', 'turn'], 'control.sections': ['all', 'essentials'],
   'river.width': ['time', 'count'], 'matrix.text': ['vertical', 'horizontal'], 'tree.withering': ['fall', 'stay'] };
