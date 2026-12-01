@@ -108,7 +108,7 @@ Stage.run(({ now, t, dt }) => {
     const spanTo = SPANS.find(s => s * 1000 >= elapsed * 1.08) || 86400
     const span = Stage.ease('timeline', spanTo, dt), spanMs = span * 1000               // the axis rescales smoothly
     const xOf = ms => X0 + XW * Math.min(1, Math.max(0, (ms - turn.start) / spanMs))
-    const step = STEPS.find(s => spanTo / s <= (mode === 'tiny' ? 4 : 6)) || 86400
+    const step = STEPS.find(s => Math.max(span, spanTo) / s <= (mode === 'tiny' ? 4 : 6)) || 86400   // from the larger span, so ticks never crowd mid-glide
 
     // header: which turn, how long, how many
     const sum = Stage.summary(turn)
