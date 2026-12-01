@@ -71,7 +71,7 @@ Stage.run(({ now, t, dt }) => {
   const spanS = Stage.ease('radar', spanNow, dt)                      // a change of span glides
   const open = !!(turn && !turn.end)
   const arm = -Math.PI / 2 + TAU * Math.min(1, elapsed / (spanS * 1000))
-  const angleOf = (ms, tn, span) => -Math.PI / 2 + TAU * Math.min(FIXED[opt.span] ? 0.999 : 9, Math.max(0, (ms - tn.start) / (span * 1000)))   // a fixed span keeps long turns on the dial
+  const angleOf = (ms, tn, span) => -Math.PI / 2 + TAU * Math.min(FIXED[opt.span] ? 0.999 : Infinity, Math.max(0, (ms - tn.start) / (span * 1000)))   // a fixed span keeps long turns on the dial
   const polar = (a, r) => ({ x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r })
 
   // ---- the scope: disc, range rings, bearing ticks ---------------------------------------------------------
