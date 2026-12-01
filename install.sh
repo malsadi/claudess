@@ -10,6 +10,7 @@ set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 BIN="${XDG_BIN_HOME:-$HOME/.local/bin}"
 APPS="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+ICONS="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps"
 DESKTOP=1
 for arg in "$@"; do
   case "$arg" in
@@ -55,7 +56,8 @@ if [ "$WINDOW" = 1 ]; then
   ln -sf "$HERE/bin/claudess" "$BIN/claudess"
   say "Installed  claudess       Claude Code and the visual in one window (Linux desktop)"
   if [ "$DESKTOP" = 1 ]; then
-    mkdir -p "$APPS"
+    mkdir -p "$APPS" "$ICONS"
+    cp "$HERE/web/icon.svg" "$ICONS/claudess.svg"
     cat > "$APPS/claudess.desktop" <<EOF
 [Desktop Entry]
 Type=Application
@@ -63,10 +65,11 @@ Name=Claudess
 Comment=Claude Code with a live visual of the session
 Exec=$BIN/claudess
 Path=$HOME
-Icon=utilities-terminal
+Icon=claudess
 Terminal=false
 Categories=Development;
 EOF
+    if have gtk-update-icon-cache; then gtk-update-icon-cache -q -t -f "${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor" 2>/dev/null || true; fi
     say "Added      Claudess to the applications menu"
   fi
 else

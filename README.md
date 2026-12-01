@@ -1,4 +1,4 @@
-# claudess
+# <img src="web/icon.svg" width="40" align="top" alt=""> claudess
 
 Watch a Claude Code session as it happens. claudess reads the session log that Claude Code
 already writes on your computer and draws it live: every tool call, file, failure, turn and
@@ -160,7 +160,7 @@ and that every page parses and loads nothing from the internet. They need no net
 | `bin/claudess-web.js` | The browser version (any system) |
 | `bin/claudess` | The one-window version (Linux desktop) |
 | `feed/server.js` | The local event feed |
-| `web/` | The shared engine `stage.js`, the gallery and the thirteen designs |
+| `web/` | The shared engine `stage.js`, the gallery, the thirteen designs and the icon |
 | `samples/sample.js` | The made-up session, used by `--sample` and by the tests |
 | `test/` | The tests |
 | `docs/` | Design notes, architecture, screenshots |

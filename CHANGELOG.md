@@ -3,6 +3,12 @@
 Notable changes to claudess. The format follows [Keep a Changelog](https://keepachangelog.com),
 and versions follow [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Added
+
+- An icon: used in the applications menu on Linux, as the browser tab's icon, and in the README.
+
 ## [0.1.0] - 2026-12-01
 
 First packaged version.

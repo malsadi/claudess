@@ -130,6 +130,9 @@ test('only the pages are served, and nothing outside their folder', async (t) =>
   assert.match(home.type, /text\/html/);
   assert.equal((await request(feed, 'GET', '/nebula.html')).status, 200);
   assert.equal((await request(feed, 'GET', '/stage.js')).status, 200);
+  const icon = await request(feed, 'GET', '/icon.svg');
+  assert.equal(icon.status, 200);
+  assert.equal(icon.type, 'image/svg+xml');
   for (const url of ['/../feed/server.js', '/..%2Ffeed%2Fserver.js', '/server.js', '/../package.json', '/package.json', '/nope.html', '/%2e%2e/README.md'])
     assert.equal((await request(feed, 'GET', url)).status, 404, url);
   assert.equal((await request(feed, 'DELETE', '/nebula.html')).status, 405);

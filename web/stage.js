@@ -11,6 +11,8 @@
 // Nothing is loaded from the internet. Times are real clock times in milliseconds.
 
 const Stage = (() => {
+  // the tab's icon: the claudess mark, from this folder
+  { const ic = document.createElement('link'); ic.rel = 'icon'; ic.type = 'image/svg+xml'; ic.href = 'icon.svg'; document.head.append(ic) }
   // every design: file name, title, one line for the gallery
   const DESIGNS = [
     ['nebula', 'Nebula', 'An instrument: the turn as a clock, context as the cloud, files as bodies'],
