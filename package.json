@@ -17,5 +17,8 @@
     "node": ">=18"
   },
   "license": "MIT",
+  "repository": "github:malsadi/claudess",
+  "homepage": "https://github.com/malsadi/claudess#readme",
+  "bugs": "https://github.com/malsadi/claudess/issues",
   "private": true
 }

@@ -20,7 +20,7 @@ claudess is an independent project. It is not made by, or affiliated with, Anthr
 You need [Node](https://nodejs.org) 18 or newer. You do not need Claude Code for this step.
 
 ```sh
-git clone <this repository> claudess
+git clone https://github.com/malsadi/claudess.git
 cd claudess
 node bin/claudess-web.js --sample
 ```
