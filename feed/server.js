@@ -32,8 +32,14 @@ function projectDir(cwd, root = DEFAULT_ROOT) {
 }
 
 // ---- settings: one small file, so they outlast the window -----------------------------------
-const ALLOWED = { layout: ['side', 'top', 'full'], pace: ['fast', 'normal', 'slow'], labels: ['full', 'short', 'off'],
-  numbers: ['on', 'off'], sound: ['off', 'on'], theme: ['navy', 'aubergine', 'black'] };
+// the first value of each is the default; design rows are named "<design>.<key>" so designs cannot clash
+const SPAN = ['auto', '1m', '5m'];
+const ALLOWED = { layout: ['side', 'top', 'full'], pace: ['fast', 'normal', 'slow', 'live'], labels: ['full', 'short', 'off'],
+  numbers: ['on', 'off'], sound: ['off', 'on'], theme: ['navy', 'aubergine', 'black'],
+  failures: ['fade', 'fixed', 'turn'], legend: ['off', 'on'], text: ['normal', 'large'], motion: ['full', 'reduced'],
+  'nebula.span': SPAN, 'radar.span': SPAN, 'orchestra.span': SPAN, 'timeline.span': SPAN,
+  'metro.board': ['on', 'compact', 'off'], 'control.scope': ['session', 'turn'], 'control.sections': ['all', 'essentials'],
+  'river.width': ['time', 'count'], 'matrix.text': ['vertical', 'horizontal'], 'tree.withering': ['fall', 'stay'] };
 function cleanSettings(o) {            // only known names and values are ever written
   const out = {};
   for (const k in ALLOWED) if (o && ALLOWED[k].includes(o[k])) out[k] = o[k];

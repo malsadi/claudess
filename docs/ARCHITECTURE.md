@@ -135,7 +135,20 @@ Rules every design follows:
 1. Draw only facts of the session. If something moves, it stands for something real.
 2. Lay everything out as a share of the panel, and respect `G.mode`.
 3. Put every label through `box` and `draw`, and never let two overlap.
-4. Respect the settings: `Stage.settings.labels`, `.numbers`, `.pace`, `.sound`, `.theme`.
+4. Respect the settings: `Stage.settings.labels`, `.numbers`, `.pace`, `.sound`, `.theme`, and
+   `Stage.calm` (true when Motion is reduced). Offset a label from a shape or another line with
+   `Stage.tx(n)`, which grows with the Text size setting, rather than `px(n)`.
+
+A design can add its own settings, shown under "This design" in the panel. Call this once, before
+`Stage.run`; keys are saved as `<design>.<key>`, and the feed keeps only names and values listed in
+`ALLOWED` in `feed/server.js`:
+
+```js
+const opt = Stage.designSettings('timeline', { span: ['Span', { auto: 'Auto', '1m': '1 min', '5m': '5 min' }] })
+// later, each frame: opt.span is 'auto', '1m' or '5m' (the first is the default)
+```
+
+A setting for every design is one `option(...)` line in `stage.js` plus the same values in `ALLOWED`.
 5. Show sub-agents with their own progress, from `S.agents`.
 
 ## Checking a design

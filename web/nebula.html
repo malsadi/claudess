@@ -370,11 +370,11 @@ function frame() {
     const forms = brief ? [1, 0.7] : [0, 1, 0.7]
     tries: for (const [form, strict] of [...forms.flatMap(f => [[f, 2], [f, 1]]), ...forms.map(f => [f, 0])]) for (const al of [1, 0, -1]) for (const side of [first, -first]) {
       const two = form === 0, oo = two ? o : { ...o, maxWidth: Math.min(px(230), o.maxWidth) * form }
-      const y1 = b.y + side * (b.bs + px(!two || side > 0 ? 10 : 25))
+      const y1 = b.y + side * (b.bs + Stage.tx(!two || side > 0 ? 10 : 25))
       const tag = Stage.agentTag(b.g, { ...oo, weight: 600 }), nowT = Stage.agentNow(b.g)
       const xl = w => b.x + away * al * Math.max(0, w / 2 - b.bs)
       const lb = box(tag, xl(box(tag, 0, 0, { ...oo, weight: 600 }).w), y1, { ...oo, weight: 600 })
-      const nb = two ? box(nowT, xl(box(nowT, 0, 0, oo).w), y1 + px(15), oo) : null
+      const nb = two ? box(nowT, xl(box(nowT, 0, 0, oo).w), y1 + Stage.tx(15), oo) : null
       if (taken.some(k => overlaps(k, lb) || (nb && overlaps(k, nb)))) continue
       if (strict >= 1 && !(inRing(lb) && inRing(nb))) continue
       if (strict >= 1 && !(offCloud(lb, strict >= 2 ? 1.08 : 0.8) && offCloud(nb, strict >= 2 ? 1.08 : 0.8))) continue      // its thin edge may be touched, its dense middle not
@@ -389,7 +389,7 @@ function frame() {
     const on = item && item.file === f.path
     if (Stage.settings.labels === 'off') return
     if ((mode === 'compact' || Stage.settings.labels === 'short') && i > 2 && !on) return
-    const ext = f.size + f.rings * R * 0.011 + px(11)
+    const ext = f.size + f.rings * R * 0.011 + Stage.tx(11)
     const o = { size: on ? 13.5 : 12, weight: on ? 600 : 500, maxWidth: Math.min(px(170), W * 0.36) }
     const first = f.y < cy ? -1 : 1
     for (const side of [first, -first]) {

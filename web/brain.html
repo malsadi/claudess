@@ -286,7 +286,7 @@ Stage.run(({ now, t, dt }) => {
         const o = { size: 11.5, maxWidth: Math.min(px(short ? 150 : 270), W * (short ? 0.36 : 0.55)) }
         const y1 = side ? b.y + side * (b.br + px((brief || side > 0 ? 9 : 24) + far * 20)) : b.y
         const tag = Stage.agentTag(b.g, { ...o, weight: 600 }), w0 = box(tag, 0, y1, { ...o, weight: 600 }).w
-        const lb = box(tag, b.x + beside * (b.br + px(6) + w0 / 2), y1, { ...o, weight: 600 }), nb = brief ? null : box(Stage.agentNow(b.g), b.x, y1 + px(15), o)
+        const lb = box(tag, b.x + beside * (b.br + px(6) + w0 / 2), y1, { ...o, weight: 600 }), nb = brief ? null : box(Stage.agentNow(b.g), b.x, y1 + Stage.tx(15), o)
         if (taken.some(q => overlaps(q, lb) || (nb && overlaps(q, nb))) || (strict && (onFibre(lb) || (nb && onFibre(nb))))) continue
         taken.push(lb); draw(lb, KINDS.agent.color, 0.95, { ...o, weight: 600, plate: true })
         if (nb) { taken.push(nb); draw(nb, b.g.cur ? KINDS[b.g.cur.kind].color : '#a9b4d6', 0.95, { ...o, plate: true }) }
@@ -300,8 +300,8 @@ Stage.run(({ now, t, dt }) => {
       const o = { size: on ? 14 : 12.5, weight: on ? 700 : 600, maxWidth: Math.min(px(150), W * 0.3) }
       for (const side of [1, -1]) {
         const dy = N.oy * side >= 0 ? 1 : -1
-        const b = box(text, N.x, N.y + dy * (N.r * 1.95 + px(8)), o)
-        if (Math.abs(b.y - (N.y + dy * (N.r * 1.95 + px(8)))) > 1 || taken.some(q => overlaps(q, b))) continue
+        const b = box(text, N.x, N.y + dy * (N.r * 1.95 + Stage.tx(8)), o)
+        if (Math.abs(b.y - (N.y + dy * (N.r * 1.95 + Stage.tx(8)))) > 1 || taken.some(q => overlaps(q, b))) continue
         taken.push(b); draw(b, on ? '#ffffff' : '#c3cff0', on ? 1 : 0.9, o); break
       }
     }
@@ -310,8 +310,8 @@ Stage.run(({ now, t, dt }) => {
       for (const s of order) {
         const o = { size: s.on ? 12.5 : 11.5, weight: s.on ? 700 : 500, maxWidth: Math.min(px(150), W * 0.28) }
         for (const dy of [1, -1]) {
-          const b = box(s.f.name, s.x, s.y + dy * (s.sr * 2.2 + px(9)), o)
-          if (Math.abs(b.y - (s.y + dy * (s.sr * 2.2 + px(9)))) > 1 || taken.some(q => overlaps(q, b))) continue
+          const b = box(s.f.name, s.x, s.y + dy * (s.sr * 2.2 + Stage.tx(9)), o)
+          if (Math.abs(b.y - (s.y + dy * (s.sr * 2.2 + Stage.tx(9)))) > 1 || taken.some(q => overlaps(q, b))) continue
           taken.push(b); draw(b, s.on ? '#ffffff' : '#a9c4f5', s.on ? 1 : 0.85, o); break
         }
       }

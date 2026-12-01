@@ -70,7 +70,7 @@ const Stage = (() => {
     agentIds: new Map(),  // the helper's own id -> the same record
     agentNotes: new Map(),// the helper's own id -> { parent, label, type }, as its log names them
     fail: null,           // the last failure still unanswered: { key, label, t }
-    cracks: [],           // failures: { key, start, healed }
+    cracks: [],           // failures: { key, same, id, start, healed }: see the Failures setting
     queue: [],            // actions waiting to be shown
     active: null,         // the action on screen: { action | pseudo, since }
     ripples: [],
@@ -85,8 +85,9 @@ const Stage = (() => {
     S.turns.length = 0; S.turn = null; S.files.clear(); S.byId.clear(); S.agents.clear(); S.agentIds.clear(); S.agentNotes.clear()
     S.cracks.length = 0; S.fail = null; S.queue.length = 0; S.texts.length = 0; S.active = null; S.ctx = 0; S.out = 0; S.model = ''
   }
-  function openTurn(t) {
+  function openTurn(t, live) {
     S.fail = null                                // a new turn wipes the last-failure line
+    if (settings.failures === 'turn') for (const c of S.cracks) if (!c.healed) c.healed = live ? Date.now() : 1
     if (S.turn && !S.turn.end) S.turn.end = Math.max(S.turn.start, S.lastT || t)
     S.turn = { n: S.turns.length + 1, start: t, end: null, actions: [] }
     S.turns.push(S.turn)
@@ -211,10 +212,10 @@ const Stage = (() => {
     if (live) S.lastSeen = Date.now()
     if ((ev.kind === 'prompt' || ev.kind === 'text' || ev.kind === 'done') && ev.detail) { S.texts.push({ kind: ev.kind, text: ev.detail, t }); if (S.texts.length > 60) S.texts.shift() }
     if (ev.kind === 'prompt') {
-      openTurn(t)
+      openTurn(t, live)
       if (live) enqueue({ pseudo: 'request', kind: 'you', label: 'Your request', start: t, end: t })
     } else if (ev.kind === 'tool') {
-      if (!S.turn || S.turn.end) openTurn(t)
+      if (!S.turn || S.turn.end) openTurn(t, live)
       const c = classify(ev)
       const a = { id: ev.id, kind: c.kind, label: c.label, file: c.file, start: t, end: null, error: false }
       S.turn.actions.push(a); S.byId.set(ev.id, a)
@@ -235,8 +236,8 @@ const Stage = (() => {
       const same = a.file || a.kind + ' ' + a.label
       if (a.error) S.fail = { key: same, label: a.label, t }
       else if (S.fail && S.fail.key === same) S.fail = null          // the same work went through
-      if (a.error) { S.cracks.push({ key, id: a.id, start: t, healed: 0 }); while (S.cracks.length > 4) S.cracks.shift() }
-      else for (const c of S.cracks) if (c.key === key && !c.healed) c.healed = live ? Date.now() : 1
+      if (a.error) { S.cracks.push({ key, same, id: a.id, start: t, healed: 0 }); while (S.cracks.length > crackCap()) S.cracks.shift() }
+      else if (settings.failures !== 'turn') for (const c of S.cracks) if (!c.healed && (settings.failures === 'fixed' ? c.same === same : c.key === key)) c.healed = live ? Date.now() : 1
       const g = S.agents.get(ev.id)
       // a helper sent to the background reports back at once and works on: its own log says when it ends
       if (g && !g.end) { if (!live) { if (!g.aid) dropAgent(g) } else if (!g.aid) g.waiting = Date.now() }
@@ -255,18 +256,29 @@ const Stage = (() => {
     for (const fn of listeners) fn(ev, live)
   }
 
+  // Failures setting: how long a failure stays in S.cracks (red), so every design that reads it follows.
+  //   fade  (default, as before): until the same work succeeds, and at most the last 4
+  //   fixed: until that very work succeeds (the same file, or the same command or search), however many
+  //          others fail meanwhile (up to 12); fade lets any success of the same kind or file clear it
+  //   turn : for the whole turn, success or not (up to 12); a new turn clears them
+  // A cleared crack gets c.healed (its clock time) and fades out over 1.4 s, as before.
+  const crackCap = () => settings.failures === 'fade' ? 4 : 12
+
   /** Call once per frame: moves the display queue along and closes a turn that went quiet. */
   function tick() {
     const now = Date.now()
-    const pace = { fast: 800, normal: 1500, slow: 2600 }[settings.pace] || 1500
+    const live = settings.pace === 'live'          // live: ~250 ms each, and only the newest wait, so it never lags
+    const pace = { fast: 800, normal: 1500, slow: 2600, live: 250 }[settings.pace] || 1500
     const least = S.queue.length > 2 ? Math.min(700, pace) : pace
+    if (live) while (S.queue.length > 1) S.queue.shift()
     const a = S.active
-    if (a && a.item.end && now - a.since >= least) { S.ripples.push({ item: a.item, start: now }); S.active = null }
+    if (a && (a.item.end || (live && S.queue.length)) && now - a.since >= least) { S.ripples.push({ item: a.item, start: now }); S.active = null }
     if (a && !a.item.end && now - a.since > 600000) S.active = null
     if (!S.active && S.queue.length) S.active = { item: S.queue.shift(), since: now }
     if (S.turn && !S.turn.end && !isDemo && now - Math.max(S.lastT, S.lastSeen) > 600000) S.turn.end = S.lastT
     for (let i = S.ripples.length - 1; i >= 0; i--) if (now - S.ripples[i].start > 1100) S.ripples.splice(i, 1)
     for (let i = S.cracks.length - 1; i >= 0; i--) { const c = S.cracks[i]; if (c.healed && now - c.healed > 1400) S.cracks.splice(i, 1) }
+    while (S.cracks.length > crackCap()) S.cracks.shift()          // the setting went back to fade
     for (const g of [...S.agents.values()]) {
       if (g.end) { if (now - g.end > 900) dropAgent(g); continue }
       if (g.waiting && now - g.waiting > 6000 && now - g.seen > 6000) g.end = now      // returned, and nothing more came
@@ -281,7 +293,8 @@ const Stage = (() => {
   const failText = () => S.fail && Date.now() - S.fail.t < 600000 ? `✕ ${S.fail.label} failed · ${clock(Date.now() - S.fail.t)} ago` : ''
   function notes(cap) {
     const o = { size: G.mode === 'tiny' ? 10.5 : 11.5, weight: 500, maxWidth: G.W - 2 * G.m }
-    const n = S.queue.length, h = px(o.size * 1.25) + px(8)
+    const n = S.queue.length, h = px(o.size * 1.25 * textScale()) + px(8)
+    G.caption = { x0: cap.x0, x1: cap.x1, y0: cap.y0 - px(5) - h * ((n > 2 ? 1 : 0) + (failText() ? 1 : 0)), y1: cap.y1 }
     let y = cap.y0 - px(5) - h / 2
     ctx.save(); ctx.globalCompositeOperation = 'source-over'; ctx.shadowBlur = 0
     if (n > 2) {
@@ -357,26 +370,30 @@ const Stage = (() => {
   }
 
   // ---- Settings: kept by the local feed in ~/.config/claudess/settings.json ----------------
-  const CHOICES = {
-    layout: ['side', 'top', 'full'],          // applied by the claudess window itself
-    pace: ['fast', 'normal', 'slow'],         // how long each action stays on screen
-    labels: ['full', 'short', 'off'],
-    numbers: ['on', 'off'],
-    sound: ['off', 'on'],
-    theme: ['navy', 'aubergine', 'black'],
+  // Every row of the panel: key, name, and its values with their names. The first value is the default (pace:
+  // normal) and is today's look. To add a global row, add one line here and the same values to ALLOWED in feed/server.js.
+  // A design adds its own rows with Stage.designSettings (below); they show under "This design".
+  const CHOICES = {}, NAMES = {}, DESIGN_KEYS = []
+  const settings = {}
+  function option(key, name, values, first = Object.keys(values)[0]) {
+    CHOICES[key] = Object.keys(values); NAMES[key] = [name, values]
+    if (!(key in settings)) settings[key] = first
   }
-  const NAMES = {
-    layout: ['Layout', { side: 'Side by side', top: 'Visual on top', full: 'Visual only' }],
-    pace: ['Pace', { fast: 'Fast', normal: 'Normal', slow: 'Slow' }],
-    labels: ['Labels', { full: 'All', short: 'Few', off: 'None' }],
-    numbers: ['Numbers line', { on: 'On', off: 'Off' }],
-    sound: ['Sound', { off: 'Off', on: 'On' }],
-    theme: ['Background', { navy: 'Navy', aubergine: 'Terminal', black: 'Black' }],
-  }
+  option('layout', 'Layout', { side: 'Side by side', top: 'Visual on top', full: 'Visual only' })    // applied by the claudess window itself
+  option('pace', 'Pace', { fast: 'Fast', normal: 'Normal', slow: 'Slow', live: 'Live' }, 'normal')  // how long each action stays on screen
+  option('labels', 'Labels', { full: 'All', short: 'Few', off: 'None' })
+  option('numbers', 'Numbers line', { on: 'On', off: 'Off' })
+  option('legend', 'Legend', { off: 'Off', on: 'On' })                  // a key of the kind colours, in a free corner
+  option('text', 'Text size', { normal: 'Normal', large: 'Large' })     // large: labels about 1.25 times bigger
+  option('failures', 'Failures', { fade: 'Fade', fixed: 'Until fixed', turn: 'Whole turn' })  // how long a failure stays red
+  option('motion', 'Motion', { full: 'Full', reduced: 'Reduced' })      // reduced: designs move less (Stage.calm)
+  option('sound', 'Sound', { off: 'Off', on: 'On' })
+  option('theme', 'Background', { navy: 'Navy', aubergine: 'Terminal', black: 'Black' })
   const BACKGROUNDS = { navy: '#070912', aubergine: '#300a24', black: '#000000' }
-  const settings = { layout: 'side', pace: 'normal', labels: 'full', numbers: 'on', sound: 'off', theme: 'navy' }
   const background = () => BACKGROUNDS[settings.theme] || BACKGROUNDS.navy
+  let saved = {}                         // the settings file as last read or written: keeps rows this page does not know
   function applySettings(o) {
+    if (o && o !== settings) saved = { ...o }
     for (const k in CHOICES) if (o && CHOICES[k].includes(o[k])) settings[k] = o[k]
     document.documentElement.style.background = document.body.style.background = background()
     renderPanel()
@@ -390,7 +407,31 @@ const Stage = (() => {
     settings[key] = value
     applySettings(settings)
     if (key === 'sound' && value === 'on') sound('chime')
-    if (location.protocol !== 'file:') fetch('/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(settings) }).catch(() => {})
+    if (location.protocol === 'file:') return
+    // only the changed row is written over the file as it is now, so other designs' rows (and other windows) are
+    // kept; one write at a time, so quick clicks cannot undo each other
+    writing = writing.then(() => fetch('/settings')).then(r => r.json()).catch(() => saved).then(cur => {
+      saved = { ...cur, [key]: value }
+      return fetch('/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(saved) })
+    }).catch(() => {})
+  }
+  let writing = Promise.resolve()
+  /** A design's own rows, shown under "This design" in the Settings panel. Call once, before Stage.run:
+   *    const opt = Stage.designSettings('timeline', { span: ['Span', { auto: 'Auto', '1m': '1 min', '5m': '5 min' }] })
+   *    if (opt.span === '1m') ...
+   *  Keys are saved as "<design>.<key>" (here "timeline.span"); the feed must list them in ALLOWED.
+   *  The first value is the default. Returns an object whose fields always read the current values. */
+  function designSettings(design, rows) {
+    const view = {}
+    for (const k in rows) {
+      const key = design + '.' + k
+      option(key, rows[k][0], rows[k][1])
+      if (!DESIGN_KEYS.includes(key)) DESIGN_KEYS.push(key)
+      if (CHOICES[key].includes(saved[key])) settings[key] = saved[key]
+      Object.defineProperty(view, k, { get: () => settings[key], enumerable: true })
+    }
+    renderPanel()
+    return view
   }
 
   // ---- Sound: a soft tick per action and a chime when the turn ends; off unless turned on ----
@@ -413,7 +454,7 @@ const Stage = (() => {
   }
 
   // ---- The top bar every design shares: previous, gallery, next, settings --------------------
-  let panel = null
+  let panel = null, bar = null
   function chrome(name) {
     if (isMini) return
     const at = Math.max(0, DESIGNS.findIndex(d => d[0] === name)), n = DESIGNS.length
@@ -424,7 +465,7 @@ const Stage = (() => {
       .st-bar{position:fixed;top:8px;left:10px;display:flex;gap:6px;z-index:5;font:12.5px ui-sans-serif,system-ui,"Ubuntu",sans-serif}
       .st-bar a,.st-bar button{padding:4px 11px;border-radius:999px;border:1px solid rgba(255,255,255,.14);background:rgba(18,22,34,.8);color:#c9d2ee;text-decoration:none;white-space:nowrap;font:inherit;cursor:pointer}
       .st-bar a:hover,.st-bar button:hover{border-color:rgba(255,255,255,.45);color:#fff}
-      .st-panel{position:fixed;top:42px;left:10px;z-index:6;box-sizing:border-box;width:min(330px,calc(100vw - 20px));max-height:calc(100vh - 52px);overflow:auto;
+      .st-panel{position:fixed;top:42px;left:10px;z-index:6;box-sizing:border-box;width:min(330px,calc(100vw - 20px));max-height:calc(100vh - 52px);overflow:auto;overscroll-behavior:contain;
         padding:12px 14px;border-radius:12px;border:1px solid rgba(255,255,255,.16);background:rgba(14,18,30,.96);color:#e8ecf5;font:12.5px ui-sans-serif,system-ui,"Ubuntu",sans-serif;display:none}
       .st-panel.open{display:block}
       .st-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:5px 0}
@@ -432,12 +473,13 @@ const Stage = (() => {
       .st-seg{display:flex;border:1px solid rgba(255,255,255,.16);border-radius:8px;overflow:hidden}
       .st-seg button{padding:4px 9px;border:0;background:transparent;color:#c9d2ee;font:inherit;cursor:pointer}
       .st-seg button.on{background:#e8ecf5;color:#070912}
+      .st-head{margin-top:8px;padding-top:9px;border-top:1px solid rgba(255,255,255,.14);color:#e8ecf5;font-weight:600}
       .st-note{color:#7f8fb8;font-size:11.5px;margin-top:6px}
       @media (max-width:299px),(max-height:329px){.st-bar,.st-panel{display:none!important}}`
     document.head.append(css)
-    const bar = document.createElement('div'); bar.className = 'st-bar'
+    bar = document.createElement('div'); bar.className = 'st-bar'
     const link = (text, href, title) => { const a = document.createElement('a'); a.textContent = text; a.href = href; a.title = title; return a }
-    const gear = document.createElement('button'); gear.textContent = 'Settings'; gear.title = 'Layout, pace, labels, sound, background'
+    const gear = document.createElement('button'); gear.textContent = 'Settings'; gear.title = 'Settings for every design, and for this one'
     bar.append(link('‹', o.prev, 'Previous design'), link(`${o.index}/${o.total}  ${o.title}`, 'index.html', 'All designs'), link('›', o.next, 'Next design'), gear)
     panel = document.createElement('div'); panel.className = 'st-panel'
     document.body.append(bar, panel)
@@ -449,9 +491,10 @@ const Stage = (() => {
   }
   function renderPanel() {
     if (!panel) return
+    const top = panel.scrollTop
     panel.textContent = ''
-    for (const key in CHOICES) {
-      const row = document.createElement('div'); row.className = 'st-row'
+    const row = key => {
+      const r = document.createElement('div'); r.className = 'st-row'
       const name = document.createElement('span'); name.textContent = NAMES[key][0]
       const seg = document.createElement('div'); seg.className = 'st-seg'
       for (const v of CHOICES[key]) {
@@ -460,15 +503,22 @@ const Stage = (() => {
         b.onclick = () => set(key, v)
         seg.append(b)
       }
-      row.append(name, seg); panel.append(row)
+      r.append(name, seg); panel.append(r)
+    }
+    for (const key in CHOICES) if (!DESIGN_KEYS.includes(key)) row(key)
+    if (DESIGN_KEYS.length) {
+      const head = document.createElement('div'); head.className = 'st-head'; head.textContent = 'This design'
+      panel.append(head)
+      for (const key of DESIGN_KEYS) row(key)
     }
     const note = document.createElement('div'); note.className = 'st-note'
     note.textContent = 'Ctrl+Shift+L also changes the layout, from anywhere in the window.'
     panel.append(note)
+    panel.scrollTop = top
   }
 
   // ---- 2. Stage ----------------------------------------------------------------------
-  const G = { W: 0, H: 0, DPR: 1, m: 0, mode: 'full', overflow: new Set() }
+  const G = { W: 0, H: 0, DPR: 1, m: 0, mode: 'full', overflow: new Set(), caption: null }   // caption: this frame's caption and notes, from Stage.notes
   let canvas, ctx
   function mount(el) {
     canvas = el; ctx = el.getContext('2d')
@@ -486,7 +536,12 @@ const Stage = (() => {
     return ctx
   }
   const px = n => n * G.DPR
-  const font = (size, weight = 400) => `${weight} ${Math.round(size * G.DPR)}px ui-sans-serif, system-ui, "Ubuntu", sans-serif`
+  // Text size setting: large draws every label through font/box about 1.25 times bigger
+  const textScale = () => settings.text === 'large' ? 1.25 : 1
+  /** A gap that sits next to text, in panel pixels: grows with the Text size setting, so a label offset
+   *  from a shape or from the line above it keeps its room. Equal to px(n) at normal size. */
+  const tx = n => px(n * textScale())
+  const font = (size, weight = 400) => `${weight} ${Math.round(size * textScale() * G.DPR)}px ui-sans-serif, system-ui, "Ubuntu", sans-serif`
 
   // soft lights, shared by the designs (drawn additively: set globalCompositeOperation = 'lighter')
   const sprites = new Map()
@@ -538,6 +593,7 @@ const Stage = (() => {
   // ---- 3. Containment ------------------------------------------------------------------
   /** Records a drawn box. With ?check, one that leaves the panel is reported. */
   function mark(what, x0, y0, x1, y1) {
+    if (settings.legend === 'on' && drawn.length < 600) drawn.push({ x0, y0, x1, y1 })
     if (!isCheck) return
     if (x0 < -0.5 || y0 < -0.5 || x1 > G.W + 0.5 || y1 > G.H + 0.5) G.overflow.add(what)
   }
@@ -553,7 +609,7 @@ const Stage = (() => {
     ctx.font = font(o.size || 12.5, o.weight || 400)
     const max = Math.min(o.maxWidth || G.W, G.W - 2 * G.m)
     const shown = fit(text, max)
-    const w = ctx.measureText(shown).width, h = px((o.size || 12.5) * 1.25)
+    const w = ctx.measureText(shown).width, h = px((o.size || 12.5) * 1.25 * textScale())
     const cx = Math.max(G.m + w / 2, Math.min(G.W - G.m - w / 2, x))
     const cy = Math.max(G.m + h / 2, Math.min(G.H - G.m - h / 2, y))
     return { text: shown, x: cx, y: cy, w, h, x0: cx - w / 2, y0: cy - h / 2, x1: cx + w / 2, y1: cy + h / 2 }
@@ -595,12 +651,62 @@ const Stage = (() => {
   }
   const overlaps = (a, b, pad = 2) => a.x0 - pad < b.x1 && a.x1 + pad > b.x0 && a.y0 - pad < b.y1 && a.y1 + pad > b.y0
 
+  /** The Legend setting: a small key of the kind colours on a plate, drawn over the design by endFrame.
+   *  It tries each corner (and just under the top bar) as a column, a block of two rows or one row, never over the top bar or the
+   *  caption with its notes, and takes the spot that covers the least of the labels drawn this frame. */
+  const LEGEND = [['read', 'read'], ['edit', 'edit'], ['run', 'run'], ['find', 'find · web'], ['agent', 'agent'], [null, 'failed']]
+  const drawn = []                       // this frame's marked boxes, for the legend to keep clear of
+  const area = (a, b) => Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0))
+  function legend() {
+    const o = { size: G.mode === 'full' ? 11 : 10, weight: 500 }
+    ctx.save()
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'source-over'; ctx.shadowBlur = 0
+    ctx.font = font(o.size, o.weight)
+    const dot = px(3.5), gap = px(6), pad = px(7), colGap = px(12), lh = px(o.size * 1.25 * textScale() + 2)
+    const cell = Math.max(...LEGEND.map(r => ctx.measureText(r[1]).width)) + dot * 2 + gap
+    const hard = []
+    const r = bar && bar.getBoundingClientRect()
+    if (r && r.width) hard.push({ x0: r.left * G.DPR, y0: r.top * G.DPR, x1: r.right * G.DPR, y1: r.bottom * G.DPR })
+    if (G.caption) hard.push({ ...G.caption, y1: G.H })
+    let best = null
+    for (const cols of [1, 3, 6]) {
+      const rows = LEGEND.length / cols, w = cols * cell + (cols - 1) * colGap + pad * 2, h = rows * lh + pad * 2 - px(2)
+      if (w > G.W - 2 * G.m || h > G.H - 2 * G.m) continue
+      const under = r && r.width ? r.bottom * G.DPR + px(6) : G.m          // just under the top bar
+      for (const [fx, fy] of [[1, 1], [1, 0], [0, 1], [0, 0], [0, under]]) {
+        const x0 = fx ? G.W - G.m - w : G.m, y0 = fy === 1 ? G.H - G.m - h : fy || G.m, b = { x0, y0, x1: x0 + w, y1: y0 + h, cols }
+        const score = hard.reduce((n, k) => n + (overlaps(k, b, px(6)) ? 1e12 : 0), 0) + drawn.reduce((n, k) => n + area(k, b), 0)
+        if (!best || score < best.score) best = { ...b, score }
+      }
+    }
+    if (!best) return ctx.restore()
+    const b = best, rr = px(7)
+    ctx.globalAlpha = 1; ctx.beginPath()
+    ctx.moveTo(b.x0 + rr, b.y0); ctx.arcTo(b.x1, b.y0, b.x1, b.y1, rr); ctx.arcTo(b.x1, b.y1, b.x0, b.y1, rr)
+    ctx.arcTo(b.x0, b.y1, b.x0, b.y0, rr); ctx.arcTo(b.x0, b.y0, b.x1, b.y0, rr); ctx.closePath()
+    ctx.fillStyle = 'rgba(6,8,16,0.82)'; ctx.fill()
+    ctx.lineWidth = px(1); ctx.strokeStyle = 'rgba(255,255,255,0.12)'; ctx.stroke()
+    mark('legend', b.x0, b.y0, b.x1, b.y1)
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle'
+    LEGEND.forEach(([k, text], i) => {
+      const x = b.x0 + pad + (i % b.cols) * (cell + colGap), y = b.y0 + pad + lh * (Math.floor(i / b.cols) + 0.5) - px(1)
+      ctx.fillStyle = k ? KINDS[k].color : RED; ctx.beginPath(); ctx.arc(x + dot, y, dot, 0, Math.PI * 2); ctx.fill()
+      ctx.fillStyle = '#c9d2ee'; ctx.fillText(text, x + dot * 2 + gap, y)
+    })
+    ctx.restore()
+  }
+
+  /** Call at the end of every frame (Stage.run does): draws the shared overlays, then records the check. */
   function endFrame() {
+    if (settings.legend === 'on' && ctx) legend()
+    G.caption = null; drawn.length = 0
     if (!isCheck) return
     document.documentElement.dataset.overflow = String(G.overflow.size)
     document.documentElement.dataset.overflowList = [...G.overflow].slice(0, 8).join(' | ')
     document.documentElement.dataset.mode = G.mode
   }
 
-  return { DESIGNS, run, sprite, light, halo, ring, settings, set, background, chrome, sound, KINDS, S, G, isDemo, isCheck, isMini, hash, clip, connect, tick, working, notes, failText, agentLine, agentNow, agentTag, agentPlate, contextShare, summary, clock, ease, spanText, mount, px, font, mark, fit, box, draw, plate, overlaps, endFrame, on: fn => listeners.push(fn) }
+  return { DESIGNS, run, sprite, light, halo, ring, settings, set, designSettings, background,
+    /** Motion setting: true when the viewer asked for less movement. Read it each frame. */
+    get calm() { return settings.motion === 'reduced' }, chrome, sound, KINDS, S, G, isDemo, isCheck, isMini, hash, clip, connect, tick, working, notes, failText, agentLine, agentNow, agentTag, agentPlate, contextShare, summary, clock, ease, spanText, mount, px, tx, font, mark, fit, box, draw, plate, overlaps, endFrame, on: fn => listeners.push(fn) }
 })()

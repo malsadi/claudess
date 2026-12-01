@@ -150,6 +150,58 @@ test('settings keep only known names and values', async (t) => {
   assert.deepEqual(cleanSettings(null), {});
 });
 
+test('settings keep the new global rows, with their exact values', () => {
+  const all = { failures: 'turn', pace: 'live', legend: 'on', text: 'large', motion: 'reduced' };
+  assert.deepEqual(cleanSettings(all), all);
+  for (const [k, v] of [['failures', 'fade'], ['failures', 'fixed'], ['legend', 'off'], ['text', 'normal'], ['motion', 'full'], ['pace', 'fast']])
+    assert.deepEqual(cleanSettings({ [k]: v }), { [k]: v }, `${k}=${v}`);
+  assert.deepEqual(cleanSettings({ failures: 'forever', pace: 'turbo', legend: true, text: 'huge', motion: 'none' }), {}, 'unknown values are dropped');
+});
+
+test('settings keep namespaced design rows, and drop unknown designs, keys and values', () => {
+  const design = {
+    'nebula.span': '1m', 'radar.span': '5m', 'orchestra.span': 'auto', 'timeline.span': '5m',
+    'metro.board': 'compact', 'control.scope': 'turn', 'control.sections': 'essentials',
+    'river.width': 'count', 'matrix.text': 'horizontal', 'tree.withering': 'stay',
+  };
+  assert.deepEqual(cleanSettings(design), design);
+  for (const [k, v] of [['metro.board', 'off'], ['metro.board', 'on'], ['control.scope', 'session'], ['control.sections', 'all'],
+    ['river.width', 'time'], ['matrix.text', 'vertical'], ['tree.withering', 'fall'], ['nebula.span', 'auto']])
+    assert.deepEqual(cleanSettings({ [k]: v }), { [k]: v }, `${k}=${v}`);
+  assert.deepEqual(cleanSettings({
+    'galaxy.span': '1m', 'timeline.board': 'on', 'metro.span': '1m', 'timeline.span': '15s', 'tree.withering': 'fall ',
+    'river.width': 'COUNT', span: '1m', '__proto__.span': '1m', 'nebula.': '1m',
+  }), {}, 'a key belongs to one design, with its own values');
+});
+
+test('a full settings object, with every row at its longest value, is saved', async (t) => {
+  const dir = tmp(), file = path.join(dir, 'settings.json');
+  const feed = await start({ root: dir, port: 0, settingsFile: file });
+  t.after(() => feed.close().then(() => fs.rmSync(dir, { recursive: true, force: true })));
+  const full = {
+    layout: 'full', pace: 'normal', labels: 'short', numbers: 'off', sound: 'off', theme: 'aubergine',
+    failures: 'fixed', legend: 'off', text: 'normal', motion: 'reduced',
+    'nebula.span': 'auto', 'radar.span': 'auto', 'orchestra.span': 'auto', 'timeline.span': 'auto',
+    'metro.board': 'compact', 'control.scope': 'session', 'control.sections': 'essentials',
+    'river.width': 'count', 'matrix.text': 'horizontal', 'tree.withering': 'stay',
+  };
+  // pretty-printed and padded with rows the feed drops, as a later page might send
+  const body = JSON.stringify({ ...full, history: 'everything-for-now', agents: 'all-of-them-shown' }, null, 2);
+  assert.ok(body.length < 4096 / 2, `the whole object (${body.length} bytes) uses under half the 4096-byte cap, leaving room for more rows`);
+  assert.equal((await request(feed, 'POST', '/settings', body)).status, 204);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), full);
+  assert.deepEqual(JSON.parse((await request(feed, 'GET', '/settings')).text), full);
+});
+
+test('a settings body over the size cap is refused and nothing is written', async (t) => {
+  const dir = tmp(), file = path.join(dir, 'settings.json');
+  const feed = await start({ root: dir, port: 0, settingsFile: file });
+  t.after(() => feed.close().then(() => fs.rmSync(dir, { recursive: true, force: true })));
+  const body = JSON.stringify({ theme: 'black', pad: 'x'.repeat(20000) });
+  await request(feed, 'POST', '/settings', body).catch(() => {});
+  assert.ok(!fs.existsSync(file), 'not written');
+});
+
 test('the feed listens on this computer only', async (t) => {
   const dir = tmp();
   const feed = await start({ root: dir, port: 0, settingsFile: path.join(dir, 'settings.json') });

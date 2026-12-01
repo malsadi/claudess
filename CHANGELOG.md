@@ -12,6 +12,14 @@ and versions follow [Semantic Versioning](https://semver.org).
   more than two actions are queued, a "+N waiting" badge shows that the picture is running behind.
   A page opened mid-session now replays the last few actions from the past 20 s, so it moves at
   once instead of showing still history (nothing is counted twice).
+- New settings for every design: **Legend** shows a small key of the kind colours in a free corner
+  (never over the top bar or the caption); **Text size** large draws every label about 1.25 times
+  bigger; **Failures** chooses how long a failure stays red (fade as before, until that very work
+  succeeds, or for the whole turn); **Pace** gains **live**, which shows each action for about
+  250 ms and never falls behind; **Motion** reduced asks the designs to move less.
+- The Settings panel can hold rows for one design, under "This design", and scrolls inside small
+  windows. A design's own choices are saved as `<design>.<key>` beside the others, and changing one
+  row no longer overwrites rows saved from other designs.
 
 ### Changed
 

@@ -102,8 +102,23 @@ On Windows, run `node bin\claudess-web.js` from this folder, or `npm install -g 
 
 More about each one, with a picture: [docs/DESIGNS.md](docs/DESIGNS.md).
 
-Every design has a **Settings** button: layout, pace, labels, the numbers line, sound and
-background. Your choices are kept in `~/.config/claudess/settings.json`.
+Every design has a **Settings** button. Your choices are kept in `~/.config/claudess/settings.json`
+and apply to every design. The first choice of each row is the default.
+
+| Setting | Choices | What it does |
+|---|---|---|
+| Layout | side by side · visual on top · visual only | Where the visual sits in the claudess window |
+| Pace | normal · fast · slow · live | How long each action stays on screen; live shows each for about 250 ms and never falls behind |
+| Labels | all · few · none | How many names are written on the picture |
+| Numbers line | on · off | The line of counts under the caption |
+| Legend | off · on | A small key of the colours (read, edit, run, find, agent, failed) in a free corner |
+| Text size | normal · large | Large draws every label about 1.25 times bigger |
+| Failures | fade · until fixed · whole turn | How long a failure stays red: until related work succeeds, until that very work succeeds, or for the whole turn |
+| Motion | full · reduced | Reduced asks the designs to move less |
+| Sound | off · on | A soft tick per action and a chime when a turn ends |
+| Background | navy · terminal · black | The colour behind the picture |
+
+Some designs add their own rows under **This design** in the same panel.
 
 ## How it works
 

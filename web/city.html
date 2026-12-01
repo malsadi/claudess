@@ -399,7 +399,7 @@ Stage.run(({ now, t, dt }) => {
   if (Stage.settings.labels !== 'off') {
     if (mode !== 'tiny') for (const g of groups) {
       const d = g.d, o = { size: mode === 'full' ? 12 : 11, weight: 600, maxWidth: Math.max(px(60), (d.cols + 0.5) * s * 2.2) }
-      const bb = box(names.get(g.dir), PX(d.x + d.cols * 0.5 + 0.25, d.y + d.rows + 0.25) , PY(d.x + d.cols * 0.5 + 0.25, d.y + d.rows + 0.25) + px(11), o)
+      const bb = box(names.get(g.dir), PX(d.x + d.cols * 0.5 + 0.25, d.y + d.rows + 0.25) , PY(d.x + d.cols * 0.5 + 0.25, d.y + d.rows + 0.25) + Stage.tx(11), o)
       if (live.some(k => overlaps(k, bb))) continue
       live.push({ ...bb, x0: bb.x0 - px(4), x1: bb.x1 + px(4), y0: bb.y0 - px(5), y1: bb.y1 + px(5) }); draw(bb, '#aebcea', 0.95, o)       // a little room around it, so a file name never touches it
     }
@@ -415,7 +415,7 @@ Stage.run(({ now, t, dt }) => {
       const o = { size: e.on ? 13 : 11.5, weight: e.on ? 700 : 500, maxWidth: Math.min(px(170), W * 0.3) }
       const w = box(e.f.name, 0, 0, o).w, lift = e.on ? s * 1.5 : 0
       let placed = null
-      for (const rise of [px(12), px(28), px(44), px(60), px(76)]) {
+      for (const rise of [12, 28, 44, 60, 76].map(Stage.tx)) {
         for (const dx of [0, w * 0.6, -w * 0.6]) {
           const yy = e.roof.y - lift - rise - (e.r.err ? s * 0.5 : 0), bb = box(e.f.name, e.roof.x + dx, yy, o)
           if (Math.abs(bb.y - yy) > 1 || Math.abs(bb.x - (e.roof.x + dx)) > 1 || bb.y0 < aTop) continue
@@ -441,7 +441,7 @@ Stage.run(({ now, t, dt }) => {
       let ok = false
       tries: for (const side of [-1, 1]) for (const brief of short ? [true] : [false, true]) {
         const y1 = hp.y + side * (hp.ds + px(brief ? 14 : side < 0 ? 28 : 14))
-        const lb = box(Stage.agentTag(hp.g, { ...o, weight: 600 }), hp.x, y1, { ...o, weight: 600 }), nb = brief ? null : box(Stage.agentNow(hp.g), hp.x, y1 + px(15), o)
+        const lb = box(Stage.agentTag(hp.g, { ...o, weight: 600 }), hp.x, y1, { ...o, weight: 600 }), nb = brief ? null : box(Stage.agentNow(hp.g), hp.x, y1 + Stage.tx(15), o)
         if (Math.abs(lb.y - y1) > 1 || lb.y0 < aTop || live.some(k => overlaps(k, lb) || (nb && overlaps(k, nb)))) continue
         live.push(lb); draw(lb, KINDS.agent.color, 0.95, { ...o, weight: 600, plate: true })
         if (nb) { live.push(nb); draw(nb, hp.g.cur ? KINDS[hp.g.cur.kind].color : '#a9b4d6', 0.95, { ...o, plate: true }) }

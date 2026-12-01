@@ -443,9 +443,9 @@ Stage.run(({ now, t, dt }) => {
       const o = { size: 11.5, maxWidth: Math.min(px(brief ? 150 : 250), W * (brief ? 0.45 : 0.6)) }
       let ok = false
       for (const dy of [0, 2.6, 5.2, -1]) {
-        const y = h.top - px(12) - dy * px(7.5) * (brief ? 1 : 1.2) + (dy < 0 ? px(24) : 0)
+        const y = h.top - px(12) - dy * Stage.tx(7.5) * (brief ? 1 : 1.2) + (dy < 0 ? px(24) : 0)
         const lb = box(Stage.agentTag(h.g, { ...o, weight: 600 }), h.x, y, { ...o, weight: 600 })
-        const nb = brief ? null : box(Stage.agentNow(h.g), h.x, y - px(15), o)
+        const nb = brief ? null : box(Stage.agentNow(h.g), h.x, y - Stage.tx(15), o)
         if (taken.some(k => overlaps(k, lb) || (nb && overlaps(k, nb)))) continue
         taken.push(lb); draw(lb, KINDS.agent.color, 0.95, { ...o, weight: 600, plate: true })
         if (nb) { taken.push(nb); draw(nb, h.g.cur ? KINDS[h.g.cur.kind].color : '#a9b4d6', 0.95, { ...o, plate: true }) }
@@ -472,7 +472,8 @@ Stage.run(({ now, t, dt }) => {
       const tip = r.pts[r.pts.length - 1], lo = { size: 11, maxWidth: Math.min(px(130), W * 0.22) }
       const w0 = box(r.f.name, 0, tip.y, lo).w
       const b = box(r.f.name, tip.x + r.side * (w0 / 2 + px(8)), Math.min(rootsBottom - px(9), tip.y), lo)
-      if (b.y1 > rootsBottom - px(3) || taken.some(k => overlaps(k, b, px(8)))) continue
+      // a larger Text size may take the few pixels its taller line needs
+      if (b.y1 > rootsBottom - px(3) + Stage.tx(6.875) - px(6.875) || taken.some(k => overlaps(k, b, px(8)))) continue
       taken.push(b); draw(b, rootOf === r ? '#ffffff' : '#a9b6d9', rootOf === r ? 1 : 0.7, lo)
     }
   }

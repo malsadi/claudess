@@ -287,9 +287,9 @@ Stage.run(({ now, t, dt }) => {
     const hx = (h.x0 + h.x1) / 2, first = (h.y0 + h.y1) / 2 < cy ? -1 : 1
     let ok = false
     for (const side of [first, -first]) {
-      const y1 = side < 0 ? h.y0 - px(10) - (brief ? 0 : px(15)) : h.y1 + px(10)
+      const y1 = side < 0 ? h.y0 - px(10) - (brief ? 0 : Stage.tx(15)) : h.y1 + px(10)
       const lb = box(Stage.agentTag(h.g, { ...o, weight: 600 }), hx, y1, { ...o, weight: 600 })
-      const nb = brief ? null : box(Stage.agentNow(h.g), hx, y1 + px(15), o)
+      const nb = brief ? null : box(Stage.agentNow(h.g), hx, y1 + Stage.tx(15), o)
       if (taken.some(k => overlaps(k, lb) || (nb && overlaps(k, nb))) || stars.some(k => k !== h && (overlaps(k, lb, 0) || (nb && overlaps(k, nb, 0))))) continue
       taken.push(lb); draw(lb, KINDS.agent.color, 0.95, { ...o, weight: 600, plate: true })
       if (nb) { taken.push(nb); draw(nb, h.g.cur ? KINDS[h.g.cur.kind].color : '#a9b4d6', 0.95, { ...o, plate: true }) }
@@ -307,7 +307,7 @@ Stage.run(({ now, t, dt }) => {
     let ys = L.pts.map(p => p.y), xs = L.pts.map(p => p.x)
     const y0 = Math.min(...ys), y1 = Math.max(...ys), xm = (Math.min(...xs) + Math.max(...xs)) / 2
     for (const side of [-1, 1]) {
-      const b = box(text, xm, side < 0 ? y0 - px(14) : y1 + px(14), o)
+      const b = box(text, xm, side < 0 ? y0 - Stage.tx(14) : y1 + Stage.tx(14), o)
       if (taken.some(k => overlaps(k, b)) || stars.some(k => overlaps(k, b, 0))) continue
       taken.push(b); draw(b, rank === 0 ? '#dfe6ff' : '#9fb0e0', rank === 0 ? 0.9 : 0.35 + L.dim * 0.6, o); break
     }
@@ -318,8 +318,8 @@ Stage.run(({ now, t, dt }) => {
     const txt = `${KINDS[o.a.kind].verb} ${o.a.label}`
     const so = { size: 12.5, weight: 600, maxWidth: Math.min(px(220), W * 0.5) }
     for (const dy of [-1, 1, -2.2, 2.2]) {
-      const b = box(txt, o.p.x, o.p.y + dy * (o.r * 2 + px(13)), so)
-      if (taken.some(k => overlaps(k, b)) || Math.abs(b.y - (o.p.y + dy * (o.r * 2 + px(13)))) > 1) continue
+      const b = box(txt, o.p.x, o.p.y + dy * (o.r * 2 + Stage.tx(13)), so)
+      if (taken.some(k => overlaps(k, b)) || Math.abs(b.y - (o.p.y + dy * (o.r * 2 + Stage.tx(13)))) > 1) continue
       taken.push(b); draw(b, o.col, 1, so); break
     }
   }
