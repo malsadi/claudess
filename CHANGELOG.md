@@ -3,7 +3,7 @@
 Notable changes to claudess. The format follows [Keep a Changelog](https://keepachangelog.com),
 and versions follow [Semantic Versioning](https://semver.org).
 
-## [Unreleased]
+## [0.1.1] - 2026-12-01
 
 ### Security
 
@@ -52,4 +52,5 @@ First packaged version.
 - Neural Web recounts when the session changes instead of on a timer.
 - Code City's drones keep their size when the city has only a few buildings.
 
+[0.1.1]: https://github.com/malsadi/claudess/releases/tag/v0.1.1
 [0.1.0]: https://github.com/malsadi/claudess/releases/tag/v0.1.0
