@@ -472,8 +472,9 @@ Stage.run(({ now, t, dt }) => {
       const tip = r.pts[r.pts.length - 1], lo = { size: 11, maxWidth: Math.min(px(130), W * 0.22) }
       const w0 = box(r.f.name, 0, tip.y, lo).w
       const b = box(r.f.name, tip.x + r.side * (w0 / 2 + px(8)), Math.min(rootsBottom - px(9), tip.y), lo)
-      // a larger Text size may take the few pixels its taller line needs
-      if (b.y1 > rootsBottom - px(3) + Stage.tx(6.875) - px(6.875) || taken.some(k => overlaps(k, b, px(8)))) continue
+      // a larger Text size may take the few pixels its taller line needs: the growth of half a line
+      const halfLine = lo.size * 1.25 / 2
+      if (b.y1 > rootsBottom - px(3) + Stage.tx(halfLine) - px(halfLine) || taken.some(k => overlaps(k, b, px(8)))) continue
       taken.push(b); draw(b, rootOf === r ? '#ffffff' : '#a9b6d9', rootOf === r ? 1 : 0.7, lo)
     }
   }

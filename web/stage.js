@@ -363,10 +363,12 @@ const Stage = (() => {
   }
 
   function connect() {
-    loadSettings()
-    if (isDemo) return demo()
-    const es = new EventSource('/events')
-    es.onmessage = e => { try { handle(JSON.parse(e.data)) } catch (err) { console.error(err) } }
+    // the history is read only once the settings are in, so it follows the saved rules (Failures, for one)
+    loadSettings().then(() => {
+      if (isDemo) return demo()
+      const es = new EventSource('/events')
+      es.onmessage = e => { try { handle(JSON.parse(e.data)) } catch (err) { console.error(err) } }
+    })
   }
 
   // ---- Settings: kept by the local feed in ~/.config/claudess/settings.json ----------------
@@ -399,8 +401,8 @@ const Stage = (() => {
     renderPanel()
   }
   function loadSettings() {
-    if (location.protocol === 'file:') return applySettings({})
-    fetch('/settings').then(r => r.json()).then(applySettings).catch(() => applySettings({}))
+    if (location.protocol === 'file:') return Promise.resolve(applySettings({}))
+    return fetch('/settings').then(r => r.json()).then(applySettings).catch(() => applySettings({}))
   }
   function set(key, value) {
     if (!CHOICES[key] || !CHOICES[key].includes(value)) return
@@ -679,7 +681,7 @@ const Stage = (() => {
         if (!best || score < best.score) best = { ...b, score }
       }
     }
-    if (!best) return ctx.restore()
+    if (!best || best.score >= 1e12) return ctx.restore()      // no spot clear of the top bar and the caption: no legend
     const b = best, rr = px(7)
     ctx.globalAlpha = 1; ctx.beginPath()
     ctx.moveTo(b.x0 + rr, b.y0); ctx.arcTo(b.x1, b.y0, b.x1, b.y1, rr); ctx.arcTo(b.x1, b.y1, b.x0, b.y1, rr)

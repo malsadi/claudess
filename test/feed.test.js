@@ -174,6 +174,16 @@ test('settings keep namespaced design rows, and drop unknown designs, keys and v
   }), {}, 'a key belongs to one design, with its own values');
 });
 
+test('an own __proto__ key in the settings is dropped, and pollutes nothing', () => {
+  const o = JSON.parse('{"__proto__":{"pace":"slow"},"pace":"fast"}');
+  assert.ok(Object.prototype.hasOwnProperty.call(o, '__proto__'), 'a real own key');
+  const out = cleanSettings(o);
+  assert.deepEqual(out, { pace: 'fast' });
+  assert.deepEqual(Object.keys(out), ['pace']);
+  assert.equal(Object.getPrototypeOf(out), Object.prototype);
+  assert.equal({}.pace, undefined, 'Object.prototype is not polluted');
+});
+
 test('a full settings object, with every row at its longest value, is saved', async (t) => {
   const dir = tmp(), file = path.join(dir, 'settings.json');
   const feed = await start({ root: dir, port: 0, settingsFile: file });
