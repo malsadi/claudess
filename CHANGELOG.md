@@ -3,12 +3,6 @@
 Notable changes to claudess. The format follows [Keep a Changelog](https://keepachangelog.com),
 and versions follow [Semantic Versioning](https://semver.org).
 
-## [Unreleased]
-
-### Added
-
-- An icon: used in the applications menu on Linux, as the browser tab's icon, and in the README.
-
 ## [0.1.0] - 2026-12-01
 
 First packaged version.
@@ -30,6 +24,7 @@ First packaged version.
 - Settings panel shared by all designs: layout, pace, labels, numbers line, sound, background.
 - `install.sh` and `uninstall.sh`: per-user install with no sudo and no downloads.
 - Tests for the feed and the pages (`node --test`), run on Linux, macOS and Windows.
+- An icon: used in the applications menu on Linux, as the browser tab's icon, and in the README.
 
 ### Fixed
 
@@ -39,3 +34,5 @@ First packaged version.
   entirely in small panels.
 - Neural Web recounts when the session changes instead of on a timer.
 - Code City's drones keep their size when the city has only a few buildings.
+
+[0.1.0]: https://github.com/malsadi/claudess/releases/tag/v0.1.0
