@@ -31,9 +31,9 @@ const RED = '#ff5a5a', LILAC = '#b98cff', RING = '#8ea0d0', TAU = Math.PI * 2
 const ORDER = ['read', 'find', 'web', 'edit', 'run', 'agent', 'other']      // from the hub outward
 const SPANS = [60, 300, 900, 3600, 14400, 86400]
 const spanFor = ms => SPANS.find(s => s * 1000 >= ms * 1.08) || 86400
-const spanText = s => s >= 3600 ? s / 3600 + ' h' : s / 60 + ' min'
+const spanText = Stage.spanText
 
-let spanS = 0, mouse = { x: -1, y: -1 }, energy = 0
+let mouse = { x: -1, y: -1 }, energy = 0
 addEventListener('mousemove', e => { mouse = { x: e.clientX * G.DPR, y: e.clientY * G.DPR } })
 addEventListener('mouseleave', () => { mouse = { x: -1, y: -1 } })
 
@@ -65,7 +65,7 @@ Stage.run(({ now, t, dt }) => {
   const turn = S.turn || done[done.length - 1]
   const elapsed = turn ? (turn.end || now) - turn.start : 0
   const spanNow = spanFor(elapsed)
-  spanS = spanS ? Math.exp(Math.log(spanS) + (Math.log(spanNow) - Math.log(spanS)) * Math.min(1, dt * 2.5)) : spanNow   // a change of span glides
+  const spanS = Stage.ease('radar', spanNow, dt)                      // a change of span glides
   const open = !!(turn && !turn.end)
   const arm = -Math.PI / 2 + TAU * Math.min(1, elapsed / (spanS * 1000))
   const angleOf = (ms, tn, span) => -Math.PI / 2 + TAU * Math.max(0, (ms - tn.start) / (span * 1000))
@@ -306,7 +306,7 @@ Stage.run(({ now, t, dt }) => {
     // the time round the rim: a quarter, half and three quarters of one revolution
     if (mode === 'full') for (let q = 0; q < 4; q++) {
       const a = -Math.PI / 2 + q * TAU / 4, p = polar(a, R + px(10)), o = { size: 10.5 }
-      const b = box(Stage.clock(q * spanNow * 250), p.x, p.y, o)
+      const b = box(Stage.clock(q * spanS * 250), p.x, p.y, o)
       if (taken.some(k => overlaps(k, b))) continue
       taken.push(b); draw(b, RING, 0.7, o)
     }

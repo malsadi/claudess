@@ -108,7 +108,8 @@ function frame() {
   const turn = S.turn || done[done.length - 1]
   const tEnd = turn ? turn.end || now : now
   const elapsed = turn ? tEnd - turn.start : 0
-  const span = [60, 300, 900, 3600, 14400, 86400].find(s => s * 1000 >= elapsed * 1.08) || 86400
+  const spanTo = [60, 300, 900, 3600, 14400, 86400].find(s => s * 1000 >= elapsed * 1.08) || 86400
+  const span = Stage.ease('nebula', spanTo, dt)                                    // the ring rescales smoothly
   const angleOf = ms => -Math.PI / 2 + TAU * Math.min(1, Math.max(0, (ms - (turn ? turn.start : now)) / (span * 1000)))
   const rb = R * 0.94, lane = R * 0.034
   ring(cx, cy, rb, '#8ea0d0', 0.2, px(1))
@@ -401,7 +402,7 @@ function frame() {
   })
   if (mode === 'full' && turn) {
     const o = { size: 11 }
-    draw(box(`ring = ${span >= 3600 ? span / 3600 + ' h' : span / 60 + ' min'}`, W, m + px(8), o), '#8ea0d0', 0.7, o)
+    draw(box(`ring = ${Stage.spanText(spanTo)}`, W, m + px(8), o), '#8ea0d0', 0.7, o)
   }
 
   // what is happening now

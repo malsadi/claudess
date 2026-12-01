@@ -521,6 +521,18 @@ const Stage = (() => {
     const cy = Math.max(G.m + h / 2, Math.min(G.H - G.m - h / 2, y))
     return { text: shown, x: cx, y: cy, w, h, x0: cx - w / 2, y0: cy - h / 2, x1: cx + w / 2, y1: cy + h / 2 }
   }
+  /** Eased values: a span (or any scale) that glides to its target over about `secs` instead of jumping.
+   *  Keyed per design, eased in log space so 1 min to 5 min feels even. Call once a frame with the target. */
+  const eased = {}
+  const ease = (key, target, dt, secs = 0.6) => {
+    const cur = eased[key]
+    if (!cur || !(target > 0)) return (eased[key] = target)
+    const next = Math.exp(Math.log(cur) + (Math.log(target) - Math.log(cur)) * (1 - Math.exp(-dt / (secs / 3))))
+    return (eased[key] = Math.abs(Math.log(next / target)) < 0.001 ? target : next)
+  }
+  /** A span in seconds as text: 30 s, 5 min, 4 h */
+  const spanText = s => s >= 3600 ? s / 3600 + ' h' : s >= 60 ? s / 60 + ' min' : s + ' s'
+
   /** A dark, rounded, half-see-through plate behind a measured label (b from box), so text stays
    *  readable over glows, lines and particles on any background. Pass { plate: true } to draw() for it. */
   function plate(b, alpha = 1) {
@@ -553,5 +565,5 @@ const Stage = (() => {
     document.documentElement.dataset.mode = G.mode
   }
 
-  return { DESIGNS, run, sprite, light, halo, ring, settings, set, background, chrome, sound, KINDS, S, G, isDemo, isCheck, isMini, hash, clip, connect, tick, working, agentLine, agentNow, agentTag, agentPlate, contextShare, summary, clock, mount, px, font, mark, fit, box, draw, plate, overlaps, endFrame, on: fn => listeners.push(fn) }
+  return { DESIGNS, run, sprite, light, halo, ring, settings, set, background, chrome, sound, KINDS, S, G, isDemo, isCheck, isMini, hash, clip, connect, tick, working, agentLine, agentNow, agentTag, agentPlate, contextShare, summary, clock, ease, spanText, mount, px, font, mark, fit, box, draw, plate, overlaps, endFrame, on: fn => listeners.push(fn) }
 })()

@@ -9,6 +9,9 @@ and versions follow [Semantic Versioning](https://semver.org).
 
 - Every design's helper labels now sit on a small dark rounded plate, so they stay readable over
   glows, lines and particles on all three backgrounds.
+- Nebula's ring, Radar's revolution, Orchestra's score and Timeline's axis now glide to a new time
+  scale over about 0.6 s instead of jumping, so every mark moves smoothly when a turn outgrows its
+  span. Timeline also gains finer 15 s and 30 s axes, so short turns fill the width.
 
 ### Fixed
 
