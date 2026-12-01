@@ -8,3 +8,7 @@ Thumbs.db
 .idea/
 .vscode/
 /tmp/
+
+# private working notes, kept out of the public repo
+docs/PLAN.md
+.remember/
