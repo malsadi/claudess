@@ -30,15 +30,15 @@ const COLOR = { ...Object.fromEntries(Object.entries(KINDS).map(([k, v]) => [k, 
 // where each kind of work sits (-1..1), so the web keeps its shape from one moment to the next
 const SPOT = { you: [-0.95, 0.05], find: [-0.5, -0.8], read: [0.15, -0.85], edit: [0.95, -0.12], run: [0.5, 0.72], web: [-0.62, 0.62], agent: [0.0, 0.05], other: [-0.1, 0.92] }
 const LINES = Object.fromEntries(ORDER.map(k => [k, hash(k)]))
-const cache = { at: 0, count: {}, trans: {}, max: 1, total: 0, lead: null, leadN: 0 }
+const cache = { at: 0, count: {}, allCount: {}, allTrans: {}, trans: {}, max: 1, total: 0, lead: null, leadN: 0 }
 
 /** Counts of each kind and of each "a then b", from the order of the actions in every turn. */
 function habits(now) {
   // counted again only when the record has changed: a new turn, a new action, or a turn closing
-  // History limits the neurons and fibres drawn to the turns in range; the totals in the numbers line still count the whole session
+  // History limits which neurons and fibres are drawn, and their sizes, to the turns in range; every number shown (labels, fibre counts, numbers line) counts the whole session
   const lt = S.turns[S.turns.length - 1], key = Stage.settings.history + ':' + S.turns.length + ':' + (lt ? lt.n + ':' + lt.actions.length + ':' + (lt.end || 0) : '')
   if (key === cache.key) return cache
-  const count = {}, trans = {}, every = {}
+  const count = {}, trans = {}, every = {}, allCount = {}
   let max = 1, total = 0, lead = null
   const range = Stage.turns()
   for (const tn of S.turns) {
@@ -48,12 +48,13 @@ function habits(now) {
       const k = a + '>' + b; every[k] = (every[k] || 0) + 1; total++
       if (inside) { trans[k] = (trans[k] || 0) + 1; max = Math.max(max, trans[k]) }
     }
+    allCount.you = (allCount.you || 0) + 1
     if (inside) count.you = (count.you || 0) + 1
-    for (const a of tn.actions) { if (inside) count[a.kind] = (count[a.kind] || 0) + 1; hop(prev, a.kind); prev = a.kind }
+    for (const a of tn.actions) { allCount[a.kind] = (allCount[a.kind] || 0) + 1; if (inside) count[a.kind] = (count[a.kind] || 0) + 1; hop(prev, a.kind); prev = a.kind }
     if (tn.end && tn.actions.length) hop(prev, 'you')
   }
   for (const k in every) { const [a, b] = k.split('>'); if (a !== b && (!lead || every[k] > every[lead])) lead = k }       // the first of the most followed
-  Object.assign(cache, { at: now, key, count, trans, max, total, lead, leadN: lead ? every[lead] : 0 })
+  Object.assign(cache, { at: now, key, count, allCount, allTrans: every, trans, max, total, lead, leadN: lead ? every[lead] : 0 })
   return cache
 }
 
@@ -304,7 +305,7 @@ Stage.run(({ now, t, dt }) => {
     }
     if (mode !== 'tiny') for (const k of kinds) {
       const N = nodes[k], on = target === k
-      const text = mode === 'full' && Stage.settings.numbers === 'on' ? `${NAME[k]}  ${hab.count[k]}` : NAME[k]
+      const text = mode === 'full' && Stage.settings.numbers === 'on' ? `${NAME[k]}  ${hab.allCount[k] || hab.count[k]}` : NAME[k]      // the number is the session's; only the size follows History
       const o = { size: on ? 14 : 12.5, weight: on ? 700 : 600, maxWidth: Math.min(px(150), W * 0.3) }
       for (const side of [1, -1]) {
         const dy = N.oy * side >= 0 ? 1 : -1
@@ -326,7 +327,7 @@ Stage.run(({ now, t, dt }) => {
       if (Stage.settings.numbers === 'on') {            // the busiest fibres say how many times
         const lead = [...fibres].filter(f => !f.loop).sort((a, b) => b.n - a.n).slice(0, 3)
         for (const f of lead) {
-          const o = { size: 11, weight: 600, maxWidth: px(60) }, b = box('×' + f.n, f.mid[0], f.mid[1], o)
+          const o = { size: 11, weight: 600, maxWidth: px(60) }, b = box('×' + (hab.allTrans[f.key] || f.n), f.mid[0], f.mid[1], o)
           if (!taken.some(q => overlaps(q, b))) { taken.push(b); draw(b, '#ffffff', 0.85, o) }
         }
       }

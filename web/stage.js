@@ -658,8 +658,8 @@ const Stage = (() => {
   /** The turns a design may draw, by the History setting: the whole session, the last 3 turns, or the latest only.
    *  It only limits what is drawn: counts, stats and the caption still use S.turns. */
   const turns = () => settings.history === 'turn' ? S.turns.slice(-1) : settings.history === 'last3' ? S.turns.slice(-3) : S.turns
-  /** The helpers a design draws itself: all of them, or none when Sub-agents is List (the roster shows them) or Hidden. */
   const keep = list => { const w = turns(); return list.filter(t => w.includes(t)) }     // a list of turns, cut to the History range
+  /** The helpers a design draws itself: all of them, or none when Sub-agents is List (the roster shows them) or Hidden. */
   const helpers = () => settings.agents === 'full' ? [...S.agents.values()] : []
   /** Motion setting: a count, strength or speed made smaller when the viewer asked for less movement (k is the share kept). */
   const calmer = (n, k = 0.4) => settings.motion === 'reduced' ? n * k : n
@@ -670,6 +670,7 @@ const Stage = (() => {
   let rosterBox = null
   function roster() {
     rosterBox = null
+    if (isMini) return                      // not in the gallery thumbnails
     const gs = [...S.agents.values()].filter(g => !g.end)
     if (!gs.length) return
     const o = { size: G.mode === 'full' ? 11.5 : 10.5, weight: 600 }
