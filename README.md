@@ -122,6 +122,16 @@ and apply to every design. The first choice of each row is the default.
 
 Some designs add their own rows under **This design** in the same panel.
 
+| This design | Choices | What it does |
+|---|---|---|
+| Nebula, Radar, Orchestra, Waterfall: Span | auto · 1 min · 5 min | Auto grows the clock as the turn does; a fixed span glides to 1 or 5 minutes and stays there (marks that run past it are held at the edge) |
+| Metro Map: Board | on · compact · off | Compact shrinks the departures board to the rows in use; off gives the map the full width |
+| Mission Control: Scope | session · this turn | Whether SLOWEST and FAILURES read the whole session or only this turn |
+| Mission Control: Sections | all · essentials | Essentials keeps NOW, TURN, CONTEXT, ACTIONS, SUB-AGENTS and FAILURES, and gives them the space |
+| Flow River: Width | time spent · actions | Whether a stream is as wide as the time spent on it or the number of actions |
+| Code Rain: Text | vertical · horizontal | Horizontal also shows the active and a few recent strings across, on plates beside their columns |
+| Growing Tree: Withered leaves | fall after 4 turns · stay | Whether a failed leaf drops to the ground after four more turns or stays on its branch |
+
 ## How it works
 
 ```

@@ -7,6 +7,11 @@ and versions follow [Semantic Versioning](https://semver.org).
 
 ### Added
 
+- Per-design settings, under "This design" in the panel: **Span** (auto, 1 min, 5 min) in Nebula,
+  Radar, Orchestra and Waterfall, where a fixed span stops rescaling but still glides to its value;
+  **Board** (on, compact, off) in Metro Map; **Scope** (session, this turn) and **Sections** (all,
+  essentials) in Mission Control; **Width** (time spent, actions) in Flow River; **Text** (vertical,
+  horizontal) in Code Rain; **Withered leaves** (fall, stay) in Growing Tree. Defaults look as before.
 - The caption now tells the truth in every design. After a failure, a small red line ("✕ npm test
   failed · 0:42 ago") stays by the caption until the same work succeeds or a new turn begins. When
   more than two actions are queued, a "+N waiting" badge shows that the picture is running behind.

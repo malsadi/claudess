@@ -13,6 +13,8 @@ is the context in use; files are bodies that grow rings with edits; failures are
 each finished turn becomes a seal.
 **Sub-agents:** small clouds that bud off, grow with each step, and return when done.
 
+**This design:** Span (auto, 1 min, 5 min) sets what one turn of the ring is. A fixed span stops rescaling; a longer turn stays at the ring's end.
+
 ![Nebula](screenshots/nebula.png)
 
 ## 2. Constellation (`galaxy.html`)
@@ -28,6 +30,8 @@ Work as water. One stream per kind of work, its width the real time spent on it,
 the files and commands it reached; failures are white water.
 **Sub-agents:** tributaries whose width is their step count.
 
+**This design:** Width (time spent, actions) sets what a stream's width counts.
+
 ![Flow River](screenshots/river.png)
 
 ## 4. Metro Map (`metro.html`)
@@ -35,6 +39,8 @@ the files and commands it reached; failures are white water.
 A line per kind of work, a station per action, a train that takes the action's real duration,
 and a departures board of real names and times.
 **Sub-agents:** a branch line each, one station per step.
+
+**This design:** Board (on, compact, off). Compact shrinks the departures board to its used rows; off gives the map the full width.
 
 ![Metro Map](screenshots/metro.png)
 
@@ -60,12 +66,16 @@ The exact start and length of every action in the turn, earlier turns as strips,
 context track.
 **Sub-agents:** a bar over their real time span, with a tick per step.
 
+**This design:** Span (auto, 1 min, 5 min) sets the axis length. A fixed span stops rescaling; bars past it are held at the right edge.
+
 ![Waterfall](screenshots/timeline.png)
 
 ## 8. Code Rain (`matrix.html`)
 
 Rain made of the real file names, commands and words; the active action is the brightest column.
 **Sub-agents:** a tinted lane each, raining their own step names.
+
+**This design:** Text (vertical, horizontal). Horizontal adds readable captions for the active and a few recent strings, on plates beside their columns.
 
 ![Code Rain](screenshots/matrix.png)
 
@@ -75,6 +85,8 @@ One tree per session, a branch per turn, a leaf per action sized by duration; fa
 wither; roots are the most used files.
 **Sub-agents:** saplings beside the tree, one twig per step.
 
+**This design:** Withered leaves (fall, stay). Stay keeps failed leaves hanging instead of dropping them after four turns.
+
 ![Growing Tree](screenshots/tree.png)
 
 ## 10. Radar (`radar.html`)
@@ -82,6 +94,8 @@ wither; roots are the most used files.
 The arm is the clock of the turn; each action is a contact with a tail as long as it took;
 failures are locked targets.
 **Sub-agents:** diamond contacts that move and grow, with a trail of recent steps.
+
+**This design:** Span (auto, 1 min, 5 min) sets what one revolution is. A fixed span stops rescaling; arcs past it stop at the end of the dial.
 
 ![Radar](screenshots/radar.png)
 
@@ -99,12 +113,16 @@ A string per kind of work, plucked by each action and ringing for its real durat
 sound on, a turn becomes a tune.
 **Sub-agents:** an extra string each, one note per step.
 
+**This design:** Span (auto, 1 min, 5 min) sets the score's length. A fixed span stops rescaling; strums past it are held at the right edge.
+
 ![Orchestra](screenshots/orchestra.png)
 
 ## 13. Mission Control (`control.html`)
 
 Every number, plainly, as a printed log.
 **Sub-agents:** a row each: name, step ticks, failures, running time, current step.
+
+**This design:** Scope (session, this turn) for SLOWEST and FAILURES; Sections (all, essentials) keeps only NOW, TURN, CONTEXT, ACTIONS, SUB-AGENTS and FAILURES.
 
 ![Mission Control](screenshots/control.png)
 

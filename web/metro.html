@@ -21,6 +21,7 @@
 const { KINDS, S, G, px, font, mark, box, draw, overlaps, light, halo, ring, hash } = Stage
 const ctx = Stage.mount(document.getElementById('view'))
 Stage.chrome('metro')
+const opt = Stage.designSettings('metro', { board: ['Board', { on: 'On', compact: 'Compact', off: 'Off' }] })
 Stage.connect()
 
 const RED = '#ff5a5a', AMBER = '#ffcc66'
@@ -102,7 +103,12 @@ Stage.run(({ now, t, dt }) => {
     rows = Math.max(1, Math.min(mode === 'full' ? 7 : mode === 'compact' ? 4 : 3, Math.floor((bottom - top) * 0.42 / rowH) - 1))
     bh = headH + rows * rowH + px(8); bw = W - 2 * m; bx = m; by = bottom - bh
   }
-  const mapL = m, mapR = wide ? bx - px(14) : W - m, mapT = top + px(mode === 'tiny' ? 4 : 20), mapB = wide ? bottom : by - px(10)
+  if (opt.board === 'compact') {                                // only the rows in use
+    rows = Math.min(rows, Math.max(1, acts.length)); bh = headH + rows * rowH + px(8)
+    if (!wide) by = bottom - bh
+  }
+  const noBoard = opt.board === 'off'                           // the map takes the whole width
+  const mapL = m, mapR = wide && !noBoard ? bx - px(14) : W - m, mapT = top + px(mode === 'tiny' ? 4 : 20), mapB = wide || noBoard ? bottom : by - px(10)
   const chipW = px(mode === "tiny" ? 42 : 52)
   const xT = mapL + chipW + px(6), xEnd = mapR - px(10)
 
@@ -311,6 +317,7 @@ Stage.run(({ now, t, dt }) => {
   }
 
   // ---- the departures board, drawn as part of the map ---------------------------------------------------------------
+  if (!noBoard) {
   ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 0.96
   ctx.fillStyle = '#0a0f1e'; ctx.strokeStyle = '#2b3760'; ctx.lineWidth = px(1.4)
   ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, px(9)); ctx.fill(); ctx.stroke()
@@ -356,6 +363,7 @@ Stage.run(({ now, t, dt }) => {
       light(sa.x + (tx - sa.x) * e, sa.y + (ty - sa.y) * e, px(5 - j * 0.6), color, 0.9 - j * 0.15)
     }
     ctx.globalCompositeOperation = 'source-over'
+  }
   }
 
   // caption: what is happening now

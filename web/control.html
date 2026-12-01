@@ -20,6 +20,11 @@
 const { KINDS, S, G, px, font, mark, box, draw, overlaps, light, hash } = Stage
 const ctx = Stage.mount(document.getElementById('view'))
 Stage.chrome('control')
+const opt = Stage.designSettings('control', {
+  scope: ['Scope', { session: 'Session', turn: 'This turn' }],
+  sections: ['Sections', { all: 'All', essentials: 'Essentials' }],
+})
+const ESSENTIAL = ['now', 'turn', 'ctx', 'act', 'agents', 'fail']          // Sections = Essentials keeps these
 Stage.connect()
 
 const ORDER = ['read', 'edit', 'run', 'find', 'web', 'agent']
@@ -70,15 +75,16 @@ Stage.run(({ now, t, dt }) => {
   let failedTurn = 0
   for (const a of tActs) { const k = keyOf(a.kind); tcount[k] = (tcount[k] || 0) + 1; if (a.error) failedTurn++ }
   const durOf = a => (a.end || now) - a.start
-  const failList = all.filter(a => a.error).slice(-3).reverse()
+  const scoped = opt.scope === 'turn' ? tActs : all          // Scope = This turn: SLOWEST and FAILURES read the open turn only
+  const failList = scoped.filter(a => a.error).slice(-3).reverse()
   const files = [...S.files.values()].sort((a, b) => (b.reads + b.edits) - (a.reads + a.edits) || b.last - a.last).slice(0, 6)
-  const slow = all.filter(a => a.end).sort((a, b) => durOf(b) - durOf(a)).slice(0, 6)
+  const slow = scoped.filter(a => a.end).sort((a, b) => durOf(b) - durOf(a)).slice(0, 6)
   const agents = [...S.agents.values()].filter(g => !g.end)
   const elapsed = turn ? (turn.end || now) - turn.start : 0
 
   // ---- the sections: a title, how tall each level of detail is, and how to draw it -----------------
   const secs = []
-  const add = s => { if (s.id === 'agents' && Stage.settings.agents !== 'full') return; secs.push(s) }      // Sub-agents = List or Hidden: no helper section (the roster shows them)
+  const add = s => { if (opt.sections === 'essentials' && !ESSENTIAL.includes(s.id)) return; if (s.id === 'agents' && Stage.settings.agents !== 'full') return; secs.push(s) }      // Sub-agents = List or Hidden: no helper section (the roster shows them)
 
   add({ id: 'now', title: 'NOW', maxL: 1, h: l => T + u * 28 + (l ? R : 0),
     draw(x, y, w, l) {
@@ -175,7 +181,7 @@ Stage.run(({ now, t, dt }) => {
 
   add({ id: 'fail', title: 'FAILURES', maxL: 1, h: l => T + R + (l ? Math.min(3, failList.length) * R : 0),
     draw(x, y, w, l) {
-      put(failedAll ? `${failedTurn || 'none'} this turn · ${failedAll} in session` : 'none so far', x, y + T + R * 0.5, 'l', 12.5, 500, failedAll ? RED : PALE, 0.95, w)
+      put(opt.scope === 'turn' ? (failedTurn ? `${failedTurn} this turn` : 'none this turn') : failedAll ? `${failedTurn || 'none'} this turn · ${failedAll} in session` : 'none so far', x, y + T + R * 0.5, 'l', 12.5, 500, (opt.scope === 'turn' ? failedTurn : failedAll) ? RED : PALE, 0.95, w)
       if (l) failList.forEach((a, i) => {
         const ry = y + T + R * (i + 1)
         ctx.globalAlpha = 1; ctx.fillStyle = RED; ctx.fillRect(x, ry + R * 0.3, u * 3, R * 0.4)
@@ -244,7 +250,7 @@ Stage.run(({ now, t, dt }) => {
 
   add({ id: 'slow', title: 'SLOWEST', maxL: 2, h: l => T + R * 1.15 * rowsOf(slow.length, l),
     draw(x, y, w, l) {
-      if (!slow.length) { put('nothing has run yet', x, y + T + R * 0.5, 'l', 12, 400, DIM, 0.9, w); return }
+      if (!slow.length) { put(opt.scope === 'turn' ? 'nothing has finished this turn' : 'nothing has run yet', x, y + T + R * 0.5, 'l', 12, 400, DIM, 0.9, w); return }
       const maxD = Math.max(1, durOf(slow[0]))
       slow.slice(0, rowsOf(slow.length, l)).forEach((a, i) => {
         const cy = y + T + R * 1.15 * i + R * 0.575

@@ -22,6 +22,7 @@
 const { KINDS, S, G, px, font, mark, box, draw, overlaps, light, hash } = Stage
 const ctx = Stage.mount(document.getElementById('view'))
 Stage.chrome('matrix')
+const opt = Stage.designSettings('matrix', { text: ['Text', { vertical: 'Vertical', horizontal: 'Horizontal' }] })
 Stage.connect()
 
 const RED = '#ff5a5a', LILAC = '#b98cff'
@@ -117,7 +118,7 @@ Stage.run(({ now, t, dt }) => {
       d.y = d.fresh ? top : top + hash(c.key) * (regionH + d.chars.length * lh) - d.chars.length * lh * 0.5
       drops.set(c.key, d)
     }
-    Object.assign(d, { rank: i, color: c.color, error: c.error, running: c.running, want: true })
+    Object.assign(d, { rank: i, text: c.text, color: c.color, error: c.error, running: c.running, want: true })
   })
   const activeKey = list.active
   if (activeKey !== lastActive) { const d = drops.get(activeKey); if (d && activeKey) d.y = top; lastActive = activeKey }
@@ -136,7 +137,7 @@ Stage.run(({ now, t, dt }) => {
   ctx.save()
   ctx.beginPath(); ctx.rect(0, top, W, ground - top); ctx.clip()
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
-  const heads = []
+  const heads = [], cols = []
   for (const d of drops.values()) {
     const isActive = d.key === activeKey
     const vis = d.want && (isActive || d.rank < Math.max(3, cap * dens * (calm ? 0.6 : 1))) ? 1 : 0
@@ -168,6 +169,7 @@ Stage.run(({ now, t, dt }) => {
       ctx.fillText(ch, x, cy)
     }
     mark('column ' + d.chars.slice(0, 6).join(''), x - colW / 2, top, x + colW / 2, ground)
+    if (d.want) cols.push({ d, x, y: Math.max(top, Math.min(d.y, ground)), isActive })
     if (d.y > top && d.y < ground + lh * 3) heads.push({ d, x, y: Math.min(d.y, ground), isActive, base, flick })
   }
   ctx.restore()
@@ -186,6 +188,31 @@ Stage.run(({ now, t, dt }) => {
     }
     light(h.x, h.y, fs * (h.isActive ? 1.9 : 1.1), d.color, (h.isActive ? 0.55 : 0.32) * d.a * h.base * h.flick * pulse * out)
     if (h.y >= ground - lh * 0.5) light(h.x, ground, fs * (h.isActive ? 3.2 : 2.2), d.color, 0.55 * d.a * h.base * out)
+  }
+
+  // Text = Horizontal: the active string and a few recent ones, read across, on a plate beside their column
+  if (opt.text === 'horizontal') {
+    const taken = [], co = { size: tiny ? 11 : 12.5, weight: 600, maxWidth: Math.min(px(tiny ? 150 : 300), mainW * 0.55) }
+    const pick = cols.filter(h => h.d.text && h.d.a > 0.3 && (h.isActive || h.d.rank < 4)).sort((a, b) => b.isActive - a.isActive || a.d.rank - b.d.rank).slice(0, 4)
+    ctx.globalCompositeOperation = 'source-over'
+    for (const h of pick) {
+      const text = Stage.clip(h.d.text, 60), w0 = box(text, 0, 0, co).w
+      const gx = px(8), lineH = box(text, 0, 0, co).h + px(3)
+      let placed = null
+      for (const side of [1, -1]) {
+        const cx = side > 0 ? h.x + colW / 2 + gx + w0 / 2 : h.x - colW / 2 - gx - w0 / 2
+        for (let k = 0; k < 4 && !placed; k++) {
+          const cy = Math.max(top + lineH, Math.min(ground - lineH, h.y)) + (k % 2 ? -1 : 1) * Math.ceil(k / 2) * lineH
+          const b = box(text, cx, cy, co)
+          if (b.x0 < m || b.x1 > W - m - bandW || b.y0 < top || b.y1 > ground || taken.some(q => overlaps(q, b))) continue
+          placed = b
+        }
+        if (placed) break
+      }
+      if (!placed) continue
+      taken.push(placed); draw(placed, h.d.error ? '#ffb0b0' : h.isActive ? '#ffffff' : h.d.color, h.isActive ? 1 : 0.9 * h.d.a, { ...co, plate: true })
+    }
+    ctx.globalAlpha = 1
   }
 
   // thinking: a few lilac sparks drift down between the columns

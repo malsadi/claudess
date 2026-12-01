@@ -25,6 +25,8 @@
 const { KINDS, S, G, px, font, mark, box, draw, overlaps, light, halo, ring, hash } = Stage
 const ctx = Stage.mount(document.getElementById('view'))
 Stage.chrome('orchestra')
+const opt = Stage.designSettings('orchestra', { span: ['Span', { auto: 'Auto', '1m': '1 min', '5m': '5 min' }] })
+const FIXED = { '1m': 60, '5m': 300 }                                  // a fixed span is the target the axis glides to
 Stage.connect()
 
 const TAU = Math.PI * 2
@@ -127,7 +129,7 @@ Stage.run(({ now, t, dt }) => {
   const tStart = turn ? turn.start : now
   const tEnd = turn ? (turn.end && busy.length ? now : turn.end || now) : now      // a helper still working keeps the time running
   const elapsed = Math.max(0, tEnd - tStart)
-  const spanTo = [30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14400, 86400].find(s => s * 1000 >= elapsed * 1.08) || 86400
+  const spanTo = FIXED[opt.span] || [30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14400, 86400].find(s => s * 1000 >= elapsed * 1.08) || 86400
   const span = Stage.ease('orchestra', spanTo, dt)                                  // the score rescales smoothly
   const xOf = ms => x0 + (x1 - x0) * Math.min(1, Math.max(0, (ms - tStart) / (span * 1000)))
   const taken = []

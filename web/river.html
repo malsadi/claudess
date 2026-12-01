@@ -21,6 +21,7 @@
 const { KINDS, S, G, px, font, mark, box, draw, overlaps, light, halo, ring, hash } = Stage
 const ctx = Stage.mount(document.getElementById('view'))
 Stage.chrome('river')
+const opt = Stage.designSettings('river', { width: ['Width', { time: 'Time spent', count: 'Actions' }] })
 Stage.connect()
 
 const RED = '#ff5a5a', TAU = Math.PI * 2
@@ -111,20 +112,21 @@ Stage.run(({ now, t, dt }) => {
   const kinds = new Map()
   for (const a of acts) {
     const k = ORDER.includes(a.kind) ? a.kind : 'other'
-    let K = kinds.get(k); if (!K) kinds.set(k, K = { k, ms: 0, n: 0, failed: 0, sinks: new Map() })
+    let K = kinds.get(k); if (!K) kinds.set(k, K = { k, ms: 0, wt: 0, n: 0, failed: 0, sinks: new Map() })
     const key = a.file || a.label
-    let s = K.sinks.get(key); if (!s) K.sinks.set(key, s = { key, label: a.file ? Stage.clip(a.label, 60) : a.label, ms: 0, n: 0, failed: false, running: false, acts: [] })
+    let s = K.sinks.get(key); if (!s) K.sinks.set(key, s = { key, label: a.file ? Stage.clip(a.label, 60) : a.label, ms: 0, wt: 0, n: 0, failed: false, running: false, acts: [] })
     const d = dur(a, now)
-    K.ms += d; K.n++; s.ms += d; s.n++; s.acts.push(a)
+    const wt = opt.width === 'count' ? 1 : d      // what a stream's width counts: time spent or actions
+    K.ms += d; K.wt += wt; K.n++; s.ms += d; s.wt += wt; s.n++; s.acts.push(a)
     if (a.error) { K.failed++; s.failed = true }
     if (!a.end) s.running = true
   }
   const ks = ORDER.filter(k => kinds.has(k)).map(k => kinds.get(k))
-  const totalMs = ks.reduce((s, K) => s + K.ms, 0) || 1
+  const totalMs = ks.reduce((s, K) => s + K.wt, 0) || 1
 
   // stream widths: share of the time spent, with a floor
   const Wc = Math.min(B * 0.4, Lw * 0.3, px(300))
-  ks.forEach(K => { K.share = 0.09 + 0.91 * (K.ms / totalMs) })
+  ks.forEach(K => { K.share = 0.09 + 0.91 * (K.wt / totalMs) })
   const sumShare = ks.reduce((s, K) => s + K.share, 0) || 1
   let bandY = cy - Wc / 2
   ks.forEach(K => {
@@ -140,11 +142,11 @@ Stage.run(({ now, t, dt }) => {
   const cap = Math.max(ks.length, Math.floor(B / px(mode === 'tiny' ? 14 : 19)))
   const per = Math.max(1, Math.floor(cap / Math.max(1, ks.length)))
   for (const K of ks) {
-    let list = [...K.sinks.values()].sort((a, b) => b.ms - a.ms)
+    let list = [...K.sinks.values()].sort((a, b) => b.wt - a.wt)
     const keep = Math.min(list.length, per + Math.max(0, Math.floor((cap - per * ks.length) / ks.length)))
     if (list.length > keep) {
-      const rest = list.slice(keep - 1), more = { key: '+more', label: `+${rest.length} more`, ms: 0, n: 0, failed: false, running: false, acts: [], more: true }
-      for (const r of rest) { more.ms += r.ms; more.n += r.n; more.failed ||= r.failed; more.running ||= r.running; more.acts.push(...r.acts) }
+      const rest = list.slice(keep - 1), more = { key: '+more', label: `+${rest.length} more`, ms: 0, wt: 0, n: 0, failed: false, running: false, acts: [], more: true }
+      for (const r of rest) { more.ms += r.ms; more.wt += r.wt; more.n += r.n; more.failed ||= r.failed; more.running ||= r.running; more.acts.push(...r.acts) }
       list = list.slice(0, keep - 1).concat(more)
     }
     K.list = list
@@ -170,9 +172,9 @@ Stage.run(({ now, t, dt }) => {
     K.path = curve(xC, K.band, xF, K.y, K.w, K.w)
     // branches share the stream's width by time, stacked across it
     let off = K.y - K.w / 2
-    const tm = K.list.reduce((s, q) => s + q.ms, 0) || 1
+    const tm = K.list.reduce((s, q) => s + q.wt, 0) || 1
     for (const s of K.list) {
-      const w = Math.max(px(2), K.w * (s.ms / tm)), from = off + w / 2; off += w
+      const w = Math.max(px(2), K.w * (s.wt / tm)), from = off + w / 2; off += w
       s.w = w; s.path = curve(xF, K.y - K.w / 2 + (from - (K.y - K.w / 2)) * 1, xS, s.y, w, Math.min(w, px(8)))
       s.x = xS; s.r = Math.max(px(3), Math.min(slot * 0.17, px(3) + px(3.5) * Math.sqrt(s.n)))
     }
@@ -260,7 +262,7 @@ Stage.run(({ now, t, dt }) => {
     }
     light(p.x, p.y, w * 0.5, '#ffffff', 1)
     halo(p.x, p.y, w * 2.2, head.col, 0.35)
-    mark('surge', p.x - w * 2.2, p.y - w * 2.2, p.x + w * 2.2, p.y + w * 2.2)
+    mark('surge', p.x - w * 0.9, p.y - w * 0.9, p.x + w * 0.9, p.y + w * 0.9)   // the bright core; the halo is soft
   }
 
   // ---- pools, bubbling and rapids --------------------------------------------------------------------
@@ -352,7 +354,7 @@ Stage.run(({ now, t, dt }) => {
   draw(capBox, !item && !thinking && busy.length ? KINDS.agent.color : color, 1, co); Stage.notes(capBox)
   if (mode === 'full' && nums && ks.length) {
     const so = { size: 10.5 }
-    draw(box('width = time spent on that kind', W - m - px(80), m + px(8), so), '#8ea0d0', 0.6, so)
+    draw(box(opt.width === 'count' ? 'width = actions of that kind' : 'width = time spent on that kind', W - m - px(80), m + px(8), so), '#8ea0d0', 0.6, so)
   }
   if (mode === 'full' && nums && busy.length) {
     const so = { size: 10.5 }
