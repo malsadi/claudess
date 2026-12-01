@@ -42,12 +42,12 @@ function shape(turn, n) {
 }
 
 // Where each visible star of a turn sits on screen, fitted into a box and eased when it changes.
-function place(turn, n, bx, by, bw, bh, dt, snap) {
+function place(turn, n, bx, by, bw, bh, dt, snap, cap = 0.34) {
   const p = shape(turn, Math.max(2, n))
   const key = G.W + 'x' + G.H; if (turn.fitKey !== key) { turn.fitKey = key; snap = true }   // a resized panel never glides from the old size
   let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9
   for (let i = 0; i < n; i++) { x0 = Math.min(x0, p[i].x); y0 = Math.min(y0, p[i].y); x1 = Math.max(x1, p[i].x); y1 = Math.max(y1, p[i].y) }
-  const sc = Math.min(bw / Math.max(0.5, x1 - x0), bh / Math.max(0.5, y1 - y0), Math.min(bw, bh) * 0.34)
+  const sc = Math.min(bw / Math.max(0.5, x1 - x0), bh / Math.max(0.5, y1 - y0), Math.min(bw, bh) * cap)
   const want = { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, sc, bx, by }
   const f = turn.fit && !snap ? turn.fit : (turn.fit = Object.assign({}, want))
   const k = dt * 3
@@ -82,6 +82,7 @@ Stage.run(({ now, t, dt }) => {
   const taken = []                        // labels already placed, so none overlaps another
   taken.push({ x0: m, x1: W - m, y0: H - m - capH, y1: H })      // the caption's line is kept clear
   const tipOf = []                        // the star to name for the active action
+  const starOf = []                       // stars that may be named: the newest three of the live chart, and failed ones
   const shown = []                        // [turn, rank]
   if (focus) shown.push([focus, 0])
   const maxOld = mode === 'full' ? 14 : mode === 'compact' ? 7 : 3
@@ -90,7 +91,7 @@ Stage.run(({ now, t, dt }) => {
   // ---- boxes: the live chart first and large, then each older chart in the first free spot ----
   const pad = px(16), boxes = new Map(), placed = []
   const lw0 = compactSky ? 0.76 : 0.66, lh0 = compactSky ? 0.56 : 0.58
-  const room = shown.length > 1 ? 0.82 : 1             // with history the live chart gives up a little sky, and stays the largest
+  const room = shown.length > 1 ? 0.86 : 1             // with history the live chart gives up a little sky, and stays the largest
   if (focus) {
     const f = { x: cx, y: cy + (mode === 'tiny' ? 0 : ah * 0.02), w: aw * lw0 * room, h: ah * lh0 * room }
     boxes.set(focus, f); placed.push(f)
@@ -147,11 +148,11 @@ Stage.run(({ now, t, dt }) => {
     else if (turn === focus && open && !item && S.queue.length) n = Math.max(0, n - S.queue.length)
     const acts = turn.actions.slice(0, n)
     const B0 = boxes.get(turn), bw = B0.w, bh = B0.h, bx = B0.x, by = B0.y
-    const pts = place(turn, acts.length, bx, by, Math.max(px(20), bw - 2 * pad), Math.max(px(20), bh - 2 * pad), dt, false)
+    const pts = place(turn, acts.length, bx, by, Math.max(px(20), bw - 2 * pad), Math.max(px(20), bh - 2 * pad), dt, false, rank === 0 ? 0.48 : 0.34)   // the live chart may grow larger than the older ones
 
     const age = Math.exp(-(rank - 1) / 6)
     const dim = rank === 0 ? (open ? 1 : 0.9 + 0.1 * wob * Math.sin(t * 0.9)) : 0.14 + 0.5 * age
-    const sz = rank === 0 ? 1 : 0.55 + 0.35 * age
+    const sz = rank === 0 ? 1.3 : 0.55 + 0.35 * age
 
     // lines in the order the actions happened
     ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round'
@@ -181,6 +182,7 @@ Stage.run(({ now, t, dt }) => {
       }
       if (run && a.kind !== 'you') ring(p.x, p.y, r * (2.2 + ((t * 1.2 + i) % 1) * 3), col, dim * 0.5 * (1 - ((t * 1.2 + i) % 1)), px(1))
       if (isActive) tipOf.push({ p, r, col, a, i, prev: pts[i - 1] })
+      if (rank <= 3) starOf.push({ p, r, a, i, rank, n: pts.length, dim })
       mark('star', p.x - r * 2, p.y - r * 2, p.x + r * 2, p.y + r * 2)
     })
 
@@ -238,7 +240,7 @@ Stage.run(({ now, t, dt }) => {
       if (sc < 1) {
         const ex = fb.x - dx * sc, ey = fb.y - dy * sc
         ctx.globalCompositeOperation = 'lighter'
-        ctx.globalAlpha = 0.18 * out; ctx.strokeStyle = KINDS.agent.color; ctx.lineWidth = px(1); ctx.setLineDash([px(2), px(5)])
+        ctx.globalAlpha = 0.35 * out; ctx.strokeStyle = KINDS.agent.color; ctx.lineWidth = px(1.2); ctx.setLineDash([px(3), px(5)])
         ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(ex, ey); ctx.stroke(); ctx.setLineDash([])
         if (!g.end && g.cur) for (let q = 0; q < 2; q++) { const f = (t * 0.5 + q * 0.5) % 1; light(hx + (ex - hx) * f, hy + (ey - hy) * f, px(3), col, Math.sin(f * Math.PI) * 0.7 * out) }
       }
@@ -278,7 +280,7 @@ Stage.run(({ now, t, dt }) => {
   ctx.globalCompositeOperation = 'source-over'
   const labels = Stage.settings.labels
   const stars = []
-  for (const [turn] of shown) for (const p of turn._label.pts) stars.push({ x0: p.x - px(5), y0: p.y - px(5), x1: p.x + px(5), y1: p.y + px(5) })
+  for (const [turn] of shown) for (const p of turn._label.pts) stars.push({ x0: p.x - px(5), y0: p.y - px(5), x1: p.x + px(5), y1: p.y + px(5), p })
   for (const h of hd) stars.push(h)
   // helpers are labelled first: name and step count, and in full mode what it is doing now
   if (mode !== 'tiny' && labels !== 'off') for (const h of hd) {
@@ -322,6 +324,26 @@ Stage.run(({ now, t, dt }) => {
       const b = box(txt, o.p.x, o.p.y + dy * (o.r * 2 + Stage.tx(13)), so)
       if (taken.some(k => overlaps(k, b)) || Math.abs(b.y - (o.p.y + dy * (o.r * 2 + Stage.tx(13)))) > 1) continue
       taken.push(b); draw(b, o.col, 1, so); break
+    }
+  }
+
+  // the newest three stars of the live chart carry their names; a failed star in the nearer charts is named in red
+  if (labels !== 'off' && mode !== 'tiny') {
+    const so = { size: 10.5, maxWidth: Math.min(px(150), W * 0.36) }
+    const act = tipOf[0] && tipOf[0].p
+    const named = starOf.filter(q => q.p !== act && ((q.rank === 0 && q.i >= q.n - 3) || (q.a.error && (q.rank === 0 || (labels === 'full' && q.rank <= 3)))))
+    named.sort((a, b) => (b.a.error ? 1 : 0) - (a.a.error ? 1 : 0) || a.rank - b.rank || b.i - a.i)
+    let nShown = 0
+    for (const q of named) {
+      if (nShown >= (mode === 'full' ? 6 : 3)) break
+      const bad = q.a.error, txt = (bad ? '✕ ' : '') + q.a.label, col = bad ? '#ff9a9a' : '#c5d0f2'
+      const w0 = box(txt, 0, 0, so).w, gap = q.r * 2 + px(6)
+      for (const [dx, dy] of [[0, -1], [0, 1], [1, 0], [-1, 0], [0, -2], [0, 2]]) {
+        const x = q.p.x + dx * (gap + w0 / 2), y = q.p.y + dy * (gap + Stage.tx(7))
+        const b = box(txt, x, y, so)
+        if (Math.abs(b.x - x) > 1 || Math.abs(b.y - y) > 1 || taken.some(k => overlaps(k, b)) || stars.some(k => k.p !== q.p && overlaps(k, b, 0))) continue
+        taken.push(b); draw(b, col, bad ? 0.95 : 0.55 + 0.4 * q.dim, { ...so, plate: true }); nShown++; break
+      }
     }
   }
 

@@ -95,7 +95,8 @@ Stage.run(({ now, t, dt }) => {
   const aTop = m + (mode === 'tiny' ? 0 : px(30)), aBot = H - m - capH - statsH
   const aL = m, aR = W - m, aW = aR - aL, aH = Math.max(10, aBot - aTop)
   if (groups.length) {
-    const cw = Math.max(...groups.map(g => Math.max(g.cols, g.rows))) + 1.5
+    const few = pick.size <= 8                                                      // a small city: tighter districts and a smaller building scale
+    const cw = Math.max(...groups.map(g => Math.max(g.cols, g.rows))) + (few ? 1 : 1.5)
     let best = null
     for (let dc = 1; dc <= groups.length; dc++) {
       // districts sit on a staggered lattice, so a wide panel gets a wide city and a tall one a tall city
@@ -110,7 +111,7 @@ Stage.run(({ now, t, dt }) => {
       if (!best || sc > best.s) best = { s: sc, bb, pos: groups.map(g => [g.x, g.y]) }
     }
     groups.forEach((g, i) => { g.x = best.pos[i][0]; g.y = best.pos[i][1] })
-    const sc = Math.min(best.s, Math.min(W, H) * 0.3)
+    const sc = Math.min(best.s, Math.min(W, H) * (few ? 0.22 : 0.3))
     const ox = (aL + aR) / 2 - ((best.bb.x0 + best.bb.x1) / 2) * sc, oy = (aTop + aBot) / 2 - ((best.bb.y0 + best.bb.y1) / 2) * sc
     if (!cam.init) { cam.s = sc; cam.ox = ox; cam.oy = oy; cam.init = true }
     cam.s = ease(cam.s, sc, dt, 8); cam.ox = ease(cam.ox, ox, dt, 8); cam.oy = ease(cam.oy, oy, dt, 8)

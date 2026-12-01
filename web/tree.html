@@ -98,7 +98,7 @@ Stage.run(({ now, t, dt }) => {
   const statsH = mode === 'full' && Stage.settings.numbers === 'on' ? px(20) : 0
   const top = m + (tiny ? 0 : px(30))
   const rootsBottom = H - m - capH - statsH
-  const rootsH = tiny ? 0 : Math.min(px(84), H * 0.12)
+  const rootsH = tiny ? 0 : Math.min(px(122), H * 0.17)           // room for the roots, and for their names above the caption's notes
   const ground = rootsBottom - rootsH
   const Ht = Math.max(px(50), ground - top)
   const cx = W / 2
@@ -197,7 +197,7 @@ Stage.run(({ now, t, dt }) => {
       hd += side * -0.09 * Math.sin(k * 0.7 + hash(f.path) * 6) + (side > 0 ? -0.1 : 0.1) * 0.0
       x += Math.cos(hd) * len / 8 * (0.9 + spread * 0.9) * 1.6 * (side > 0 ? 1 : 1)
       y += Math.sin(hd) * len / 8 * 0.9
-      x = Math.max(m, Math.min(W - m, x)); y = Math.min(rootsBottom - px(10), y)
+      x = Math.max(m, Math.min(W - m, x)); y = Math.min(rootsBottom - px(34), y)
       hd += side * 0.16 * (k / 8)                                           // roots curl out sideways
       pts.push({ x, y })
     }
@@ -305,8 +305,9 @@ Stage.run(({ now, t, dt }) => {
       ctx.globalAlpha = 0.6; ctx.strokeStyle = '#7a5a52'; ctx.lineWidth = Math.max(px(0.8), L0.r * 0.12)
       ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(ang) * st, y + Math.sin(ang) * st); ctx.stroke()
       x += Math.cos(ang) * st; y += Math.sin(ang) * st
-      leaf(x, y, ang + 0.08, L0.r * 2.1, L0.r * 0.62, WITHER, aAge, 1)
-      ctx.globalAlpha = 0.5; ctx.strokeStyle = '#ffb0a0'; ctx.lineWidth = px(0.8)
+      ctx.globalCompositeOperation = 'lighter'; halo(x, y, L0.r * 3.4, RED, 0.4 * aAge); ctx.globalCompositeOperation = 'source-over'      // a red glow marks the failure
+      leaf(x, y, ang + 0.08, L0.r * 3.1, L0.r * 0.95, WITHER, Math.max(aAge, 0.95), 1)
+      ctx.globalAlpha = 0.8; ctx.strokeStyle = '#ffc0b0'; ctx.lineWidth = px(1.2)
       ctx.beginPath(); ctx.moveTo(x + Math.cos(ang) * L0.r * 0.5 - 2, y + Math.sin(ang) * L0.r * 0.5); ctx.lineTo(x + Math.cos(ang) * L0.r * 1.2 + 2, y + Math.sin(ang) * L0.r * 1.5); ctx.stroke()
       L0.x = x + Math.cos(ang) * L0.r; L0.y = y + Math.sin(ang) * L0.r
     } else {
@@ -340,7 +341,7 @@ Stage.run(({ now, t, dt }) => {
       if (j >= 0) { g.gk[j] = st.kind; g.gf[j] = st.error }
     })
     const side = i % 2 ? 1 : -1, row = Math.min(3, Math.floor(i / 2))
-    const sx0 = cx + side * halfW * [0.86, 0.62, 0.38, 0.17][row], slotW = halfW * 0.24
+    const sx0 = cx + side * halfW * [0.64, 0.42, 0.26, 0.14][row], slotW = halfW * 0.24
     const out = g.end ? Math.max(0, 1 - (now - g.end) / 800) : Math.min(1, (now - g.start) / 800)
     const n = Math.min(g.steps, CAP), pulse = Math.max(0, 1 - (now - g.pulse) / 900), bad = Math.max(0, 1 - (now - g.failPulse) / 1400)
     g.gh = smooth(g.gh, sp2 * (n + 1.2), Math.min(1, dt * 4))
@@ -416,7 +417,7 @@ Stage.run(({ now, t, dt }) => {
   const co = { size: tiny ? 12.5 : 17, weight: 600, maxWidth: W - 2 * m }
   const capY = rootsBottom + capH * 0.5
   const capBox = box(caption, cx, capY, co)
-  draw(capBox, !item && !thinking && busy.length ? KINDS.agent.color : color, 1, co); Stage.notes(capBox); taken.push(capBox)
+  draw(capBox, !item && !thinking && busy.length ? KINDS.agent.color : color, 1, co); Stage.notes(capBox); taken.push(capBox); if (G.caption) taken.push(G.caption)      // the failure line and waiting badge keep their space
   if (statsH) {
     const turn = S.turn || S.turns[S.turns.length - 1]
     const sum = turn ? Stage.summary(turn) : null
@@ -470,15 +471,18 @@ Stage.run(({ now, t, dt }) => {
     }
     // roots carry the names of their files
     // the file being worked on first, then the rest; each keeps a clear gap from the others and from the caption
-    if (mode === 'full' && Stage.settings.labels === 'full') for (const r of [...roots].sort((a, b) => (rootOf === b ? 1 : 0) - (rootOf === a ? 1 : 0))) {
+    if (mode === 'full' && Stage.settings.labels === 'full') [...roots].sort((a, b) => (rootOf === b ? 1 : 0) - (rootOf === a ? 1 : 0)).forEach((r, ri) => {
       const tip = r.pts[r.pts.length - 1], lo = { size: 11, maxWidth: Math.min(px(130), W * 0.22) }
-      const w0 = box(r.f.name, 0, tip.y, lo).w
-      const b = box(r.f.name, tip.x + r.side * (w0 / 2 + px(8)), Math.min(rootsBottom - px(9), tip.y), lo)
+      const w0 = box(r.f.name, 0, tip.y, lo).w, lh = Stage.tx(14)
       // a larger Text size may take the few pixels its taller line needs: the growth of half a line
-      const halfLine = lo.size * 1.25 / 2
-      if (b.y1 > rootsBottom - px(3) + Stage.tx(halfLine) - px(halfLine) || taken.some(k => overlaps(k, b, px(8)))) continue
-      taken.push(b); draw(b, rootOf === r ? '#ffffff' : '#a9b6d9', rootOf === r ? 1 : 0.7, lo)
-    }
+      const halfLine = lo.size * 1.25 / 2, limit = Math.min(rootsBottom - px(3) + Stage.tx(halfLine) - px(halfLine), G.caption ? G.caption.y0 - px(3) : 1e9)
+      for (const step of ri % 2 ? [-1, 0, 1, -2] : [0, -1, 1, -2]) {                // names alternate in height, so neighbours do not touch
+        const y = tip.y + step * lh * 1.05
+        const b = box(r.f.name, tip.x + r.side * (w0 / 2 + px(8)), Math.min(limit - lh * 0.5, y), lo)
+        if (b.y1 > limit || b.y0 < ground + px(2) || taken.some(k => overlaps(k, b, px(8)))) continue
+        taken.push(b); draw(b, rootOf === r ? '#ffffff' : '#a9b6d9', rootOf === r ? 1 : 0.7, lo); break
+      }
+    })
   }
 
   // point at a leaf to read it

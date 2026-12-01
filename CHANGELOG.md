@@ -38,6 +38,16 @@ and versions follow [Semantic Versioning](https://semver.org).
 
 ### Changed
 
+- Per-design polish. Constellation: a larger live chart with larger stars, the newest three stars
+  and every failed star named, and a stronger dashed thread to each helper's side chart. Metro Map:
+  stations spread to fill the map's width (with the board on, compact or off), larger trains with
+  a short glow trail, and the turn's failed action keeps a red row on the departures board.
+  Aquarium: each school named by its folder, fish grow when there are few, a failed fish carries a
+  red "failed" tag, and a turn with a failure leaves a red pearl. Growing Tree: more room for the
+  roots, their names staggered and kept clear of the caption's failure line, larger and clearer
+  failed leaves, and saplings nearer the trunk. Code City: a small city gets tighter districts
+  and a smaller building scale. Flow River: the source is a tapered, rounded spring instead of a
+  hard slab.
 - Every design's helper labels now sit on a small dark rounded plate, so they stay readable over
   glows, lines and particles on all three backgrounds.
 - Nebula's ring, Radar's revolution, Orchestra's score and Timeline's axis now glide to a new time
@@ -55,6 +65,8 @@ and versions follow [Semantic Versioning](https://semver.org).
 
 - Constellation: older turns' charts now appear at wide and small panel sizes. The live chart
   gives up a little sky when there is history, and a chart that finds no spot is placed by a scan.
+- Flow River: the surge mark at the source no longer reaches past the panel edge at a live
+  1200x700 window.
 - Waterfall: a helper's leading edge flares on each new step again.
 - Mission Control: SLOWEST lists only finished actions and tells repeated runs apart by turn;
   the FAILURES heading reads "none this turn" instead of "0 this turn".

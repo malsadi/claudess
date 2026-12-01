@@ -167,7 +167,11 @@ Stage.run(({ now, t, dt }) => {
 
   // ---- build the water ----------------------------------------------------------------------
   const xC = X(claudeU), xF = X(forkU), xS = X(sinkU)
-  const src = curve(X(srcU), cy, xC, cy, wSum, wSum)
+  const src = curve(X(srcU), cy, xC, cy, wSum, wSum, 64)
+  src.forEach((p, i) => {                                            // the source is a spring: a rounded nose that widens into the river
+    const f = i / (src.length - 1), nose = Math.min(1, f / 0.32)
+    p.w = Math.max(px(2), wSum * (0.55 + 0.45 * f) * Math.sqrt(1 - (1 - nose) ** 2))
+  })
   for (const K of ks) {
     K.path = curve(xC, K.band, xF, K.y, K.w, K.w)
     // branches share the stream's width by time, stacked across it
@@ -255,7 +259,7 @@ Stage.run(({ now, t, dt }) => {
     }
   }
   if (head) {
-    const p = at(head.path, head.f), w = Math.max(px(6), p.w)
+    const p = at(head.path, head.f), w = Math.min(px(22), Math.max(px(6), p.w))      // a swell, never as wide as a wide river
     for (let j = 0; j < 7; j++) {
       const q = at(head.path, head.f - j * 0.035)
       light(q.x, q.y, w * (0.9 - j * 0.1), head.col, (0.8 - j * 0.1))

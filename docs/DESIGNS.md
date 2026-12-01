@@ -20,14 +20,16 @@ each finished turn becomes a seal.
 ## 2. Constellation (`galaxy.html`)
 
 Each turn draws its own star chart, star by star; older turns sit around it as smaller charts.
-**Sub-agents:** a side chart each, one star per step.
+**Sub-agents:** a side chart each, one star per step, joined to the live chart by a dashed thread.
+The live chart is the largest, the newest three stars and any failed star carry their names.
 
 ![Constellation](screenshots/galaxy.png)
 
 ## 3. Flow River (`river.html`)
 
 Work as water. One stream per kind of work, its width the real time spent on it, ending in
-the files and commands it reached; failures are white water.
+the files and commands it reached; failures are white water. The source is a tapered, rounded
+spring.
 **Sub-agents:** tributaries whose width is their step count.
 
 **This design:** Width (time spent, actions) sets what a stream's width counts.
@@ -37,7 +39,8 @@ the files and commands it reached; failures are white water.
 ## 4. Metro Map (`metro.html`)
 
 A line per kind of work, a station per action, a train that takes the action's real duration,
-and a departures board of real names and times.
+and a departures board of real names and times. Stations spread to fill the map's width; a
+failed action keeps a red row on the board for the turn.
 **Sub-agents:** a branch line each, one station per step.
 
 **This design:** Board (on, compact, off). Compact shrinks the departures board to its used rows; off gives the map the full width.
@@ -49,6 +52,7 @@ and a departures board of real names and times.
 Real folders as districts, files as buildings with a window per touch (blue read, orange
 edit); a beam on the file being worked on; a red beacon on a failure.
 **Sub-agents:** drones over the city, each with a light beam and a bar showing its mix of work.
+A city of a few files gets tight districts and moderate buildings.
 
 ![Code City](screenshots/city.png)
 
@@ -82,7 +86,7 @@ Rain made of the real file names, commands and words; the active action is the b
 ## 9. Growing Tree (`tree.html`)
 
 One tree per session, a branch per turn, a leaf per action sized by duration; failed actions
-wither; roots are the most used files.
+wither (larger, with a red glow); roots are the most used files and are named at their tips.
 **Sub-agents:** saplings beside the tree, one twig per step.
 
 **This design:** Withered leaves (fall, stay). Stay keeps failed leaves hanging instead of dropping them after four turns.
@@ -102,7 +106,8 @@ failures are locked targets.
 ## 11. Aquarium (`aquarium.html`)
 
 Files as fish that grow with use and school by folder; the active file swims to the centre;
-commands are shafts of light.
+commands are shafts of light. Each school is named by its folder; a failed fish carries a red
+"failed" tag, and a turn with a failure leaves a red pearl on the sand.
 **Sub-agents:** jellyfish whose bell and tentacles grow with steps.
 
 ![Aquarium](screenshots/aquarium.png)
