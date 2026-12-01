@@ -3,6 +3,18 @@
 Notable changes to claudess. The format follows [Keep a Changelog](https://keepachangelog.com),
 and versions follow [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Fixed
+
+- Constellation: older turns' charts now appear at wide and small panel sizes. The live chart
+  gives up a little sky when there is history, and a chart that finds no spot is placed by a scan.
+- Waterfall: a helper's leading edge flares on each new step again.
+- Mission Control: SLOWEST lists only finished actions and tells repeated runs apart by turn;
+  the FAILURES heading reads "none this turn" instead of "0 this turn".
+- Code City: a failed action with no file (such as a failed `npm test`) leaves a red scorch on
+  the avenue until the same kind of work succeeds, and counts in the "N failing" stat.
+
 ## [0.1.1] - 2026-12-01
 
 ### Security

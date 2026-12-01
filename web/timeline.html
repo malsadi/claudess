@@ -101,7 +101,7 @@ Stage.run(({ now, t, dt }) => {
         h.ft = g.trail.filter(st => st.error).map(st => st.end || st.t).slice(-60)
       }
       h.steps = g.steps; h.fails = g.fails; h.end = g.end || now; h.done = !!g.end
-      h.line = Stage.agentLine(g, false); h.g = { label: g.label, steps: g.steps, fails: g.fails }; h.now = Stage.agentNow(g); h.col = g.cur ? KINDS[g.cur.kind].color : KINDS.agent.color
+      h.line = Stage.agentLine(g, false); h.g = { label: g.label, steps: g.steps, fails: g.fails }; h.p = g.pulse; h.now = Stage.agentNow(g); h.col = g.cur ? KINDS[g.cur.kind].color : KINDS.agent.color
     }
     const helping = [...turn.actions, ...carried].some(a => a.h && !a.h.done)          // a helper still works for this turn
     const tEnd = Math.max(turn.end || now, ...[...turn.actions, ...carried].map(a => (a.h && a.h.end) || 0)), elapsed = Math.max(1, tEnd - turn.start)

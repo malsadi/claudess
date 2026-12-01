@@ -89,11 +89,22 @@ Stage.run(({ now, t, dt }) => {
   // ---- boxes: the live chart first and large, then each older chart in the first free spot ----
   const pad = px(16), boxes = new Map(), placed = []
   const lw0 = compactSky ? 0.76 : 0.66, lh0 = compactSky ? 0.56 : 0.58
+  const room = shown.length > 1 ? 0.82 : 1             // with history the live chart gives up a little sky, and stays the largest
   if (focus) {
-    const f = { x: cx, y: cy + (mode === 'tiny' ? 0 : ah * 0.02), w: aw * lw0, h: ah * lh0 }
+    const f = { x: cx, y: cy + (mode === 'tiny' ? 0 : ah * 0.02), w: aw * lw0 * room, h: ah * lh0 * room }
     boxes.set(focus, f); placed.push(f)
   }
   const free = (b) => placed.every(p => Math.abs(b.x - p.x) > (b.w + p.w) / 2 + px(6) || Math.abs(b.y - p.y) > (b.h + p.h) / 2 + px(6))
+  // when the spiral finds nothing: scan the sky and take the free spot nearest to where it aimed
+  const scan = (bw, bh, ax, ay) => {
+    let best = null, bd = Infinity
+    const x0 = m + bw / 2 + pad, x1 = W - m - bw / 2 - pad, y0 = top + bh / 2 + pad, y1 = bottom - bh / 2 - pad
+    for (let i = 0; i <= 12; i++) for (let j = 0; j <= 12; j++) {
+      const b = { w: bw, h: bh, x: x0 + (x1 - x0) * i / 12, y: y0 + (y1 - y0) * j / 12 }, d = (b.x - ax) ** 2 + (b.y - ay) ** 2
+      if (d < bd && free(b)) { best = b; bd = d }
+    }
+    return best
+  }
   // helpers get their places right after the live chart, so that no older chart sits under one
   const helpers = [...S.agents.values()], hboxes = new Map(), CAP = 24
   helpers.forEach((g, k) => {
@@ -120,6 +131,7 @@ Stage.run(({ now, t, dt }) => {
         const b = { w: bw, h: bh, x: cx + Math.cos(a) * (aw / 2 - bw / 2) * f, y: cy + Math.sin(a) * (ah / 2 - bh / 2) * f }
         b.x = Math.max(m + bw / 2 + pad, Math.min(W - m - bw / 2 - pad, b.x)); b.y = Math.max(top + bh / 2 + pad, Math.min(bottom - bh / 2 - pad, b.y))
         if (free(b)) got = b
+        else if (tries === 35) got = scan(bw, bh, b.x, b.y)
       }
     }
     if (got) { boxes.set(turn, got); placed.push(got) }

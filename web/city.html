@@ -13,6 +13,7 @@
 //   beam + crane     the file being worked on now (S.active); its windows flicker
 //   red beacon       the last action on that file failed; it stays until a later one succeeds
 //   avenue + cars    commands: a car drives the avenue for as long as a command runs
+//   red scorch       a failed action with no file leaves a red mark on the avenue until the same work succeeds
 //   searchlight      searching / fetching / other work with no file: a drone sweeps the city
 //   drones           helpers (sub-agents) at work: bigger with each step, lit in the colour of the step they are on
 //   haze             context in use: the cloud ceiling comes down as the context fills
@@ -263,6 +264,7 @@ Stage.run(({ now, t, dt }) => {
   ctx.globalCompositeOperation = 'lighter'
   const city = { x: (aL + aR) / 2, y: (aTop + aBot) / 2 }
   const cars = []
+  const noFile = groups.length ? S.cracks.filter(c => !c.healed).map(c => S.byId.get(c.id)).filter(a => a && !a.file) : []
   if (groups.length && S.turn && !S.turn.end) for (const a of S.turn.actions) if (a.kind === 'run' && !a.end) cars.push({ a, on: !!(item && item === a) })
   if (groups.length && item && item.kind === 'run' && item.end) cars.push({ a: item, on: true, done: true })
 
@@ -300,6 +302,17 @@ Stage.run(({ now, t, dt }) => {
     light(x, y, s * 0.2, '#ffffff', 0.9)
     c.x = x; c.y = y
     mark('car', x - s, y - s, x + s, y + s * 0.5)
+  })
+
+  // a failed action with no file (a command, a search) leaves a red scorch on the avenue until the same work succeeds
+  noFile.forEach((a, i) => {
+    const st = streetOf(groups[i % groups.length]), gx = st.gx0 + (st.gx1 - st.gx0) * (0.2 + 0.6 * hash('sc' + a.id)), x = PX(gx, st.gy), y = PY(gx, st.gy)
+    const blink = 0.5 + 0.5 * Math.sin(t * 5 + i)
+    halo(x, y, s * (0.9 + 0.25 * blink), RED, 0.3 + 0.3 * blink)
+    ctx.globalAlpha = 0.85; ctx.fillStyle = RED
+    ctx.beginPath(); ctx.ellipse(x, y, s * 0.55, s * 0.27, 0, 0, TAU); ctx.fill()
+    light(x, y, s * 0.16, '#ffffff', 0.5 + 0.4 * blink)
+    mark('scorch', x - s * 0.6, y - s * 0.4, x + s * 0.6, y + s * 0.4)
   })
 
   // other work with no file (search, fetch, tools, your request): a searchlight drone sweeps the city
@@ -455,7 +468,7 @@ Stage.run(({ now, t, dt }) => {
   draw(box(caption, W / 2, y, co), !item && !thinking && busy.length ? KINDS.agent.color : color, 1, co)
   if (statsH) {
     y += capH * 0.5 + statsH * 0.5
-    let edits = 0, reads = 0, failed = 0
+    let edits = 0, reads = 0, failed = noFile.length
     for (const e of list) { edits += e.f.edits; reads += e.f.reads; if (e.r.err) failed++ }
     const parts = [`${S.files.size} file${S.files.size === 1 ? '' : 's'}`, `${groups.length} folder${groups.length === 1 ? '' : 's'}`, `${edits} edits`, `${reads} reads`,
       failed ? `${failed} failing` : null,

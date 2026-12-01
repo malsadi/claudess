@@ -71,7 +71,7 @@ Stage.run(({ now, t, dt }) => {
   const durOf = a => (a.end || now) - a.start
   const failList = all.filter(a => a.error).slice(-3).reverse()
   const files = [...S.files.values()].sort((a, b) => (b.reads + b.edits) - (a.reads + a.edits) || b.last - a.last).slice(0, 6)
-  const slow = all.slice().sort((a, b) => durOf(b) - durOf(a)).slice(0, 6)
+  const slow = all.filter(a => a.end).sort((a, b) => durOf(b) - durOf(a)).slice(0, 6)
   const agents = [...S.agents.values()].filter(g => !g.end)
   const elapsed = turn ? (turn.end || now) - turn.start : 0
 
@@ -172,7 +172,7 @@ Stage.run(({ now, t, dt }) => {
 
   add({ id: 'fail', title: 'FAILURES', maxL: 1, h: l => T + R + (l ? Math.min(3, failList.length) * R : 0),
     draw(x, y, w, l) {
-      put(failedAll ? `${failedTurn} this turn · ${failedAll} in session` : 'none so far', x, y + T + R * 0.5, 'l', 12.5, 500, failedAll ? RED : PALE, 0.95, w)
+      put(failedAll ? `${failedTurn || 'none'} this turn · ${failedAll} in session` : 'none so far', x, y + T + R * 0.5, 'l', 12.5, 500, failedAll ? RED : PALE, 0.95, w)
       if (l) failList.forEach((a, i) => {
         const ry = y + T + R * (i + 1)
         ctx.globalAlpha = 1; ctx.fillStyle = RED; ctx.fillRect(x, ry + R * 0.3, u * 3, R * 0.4)
@@ -247,7 +247,8 @@ Stage.run(({ now, t, dt }) => {
         const cy = y + T + R * 1.15 * i + R * 0.575
         const vb = showNum ? put(dur(durOf(a)), x + w, cy, 'r', 12, 600, a.end ? PALE : KINDS[a.kind].color, 1, w * 0.3) : { x0: x + w }
         const nameW = Math.min(w * 0.42, vb.x0 - x - u * 50)
-        put(nameOf(a.label, i, 'action'), x, cy, 'l', 12, 400, PALE, 0.9, nameW)
+        const twin = slow.some(o => o !== a && o.label === a.label)      // the same action ran twice: tell the runs apart by turn
+        put(nameOf(a.label, i, 'action') + (twin ? ` · turn ${a.turnN}${a.error ? ' failed' : ''}` : ''), x, cy, 'l', 12, 400, PALE, 0.9, nameW)
         const barX = x + nameW + u * 10, barW = vb.x0 - u * 10 - barX
         if (barW > u * 16) {
           const len = Math.max(u * 3, barW * durOf(a) / maxD)
