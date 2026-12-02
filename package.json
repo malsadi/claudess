@@ -1,6 +1,6 @@
 {
   "name": "claudess",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Watch a Claude Code session live: thirteen visual designs of every tool call, file, failure and sub-agent, read from the local session log.",
   "keywords": ["claude", "claude-code", "visualization", "agents", "terminal", "live"],
   "bin": {

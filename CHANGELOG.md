@@ -3,7 +3,7 @@
 Notable changes to claudess. The format follows [Keep a Changelog](https://keepachangelog.com),
 and versions follow [Semantic Versioning](https://semver.org).
 
-## [Unreleased]
+## [0.1.2] - 2026-12-02
 
 ### Added
 
@@ -16,7 +16,8 @@ and versions follow [Semantic Versioning](https://semver.org).
   failed · 0:42 ago") stays by the caption until the same work succeeds or a new turn begins. When
   more than two actions are queued, a "+N waiting" badge shows that the picture is running behind.
   A page opened mid-session now replays the last few actions from the past 20 s, so it moves at
-  once instead of showing still history (nothing is counted twice).
+  once instead of showing still history (nothing is counted twice, and the replayed actions do not
+  count as waiting).
 - New settings for every design: **Legend** shows a small key of the kind colours in a free corner
   (never over the top bar or the caption); **Text size** large draws every label about 1.25 times
   bigger; **Failures** chooses how long a failure stays red (fade as before, until that very work
@@ -68,7 +69,7 @@ and versions follow [Semantic Versioning](https://semver.org).
 - Flow River: the surge mark at the source no longer reaches past the panel edge at a live
   1200x700 window.
 - Waterfall: a helper's leading edge flares on each new step again.
-- Mission Control: SLOWEST lists only finished actions and tells repeated runs apart by turn;
+- Mission Control: SLOWEST tells repeated runs of the same action apart by turn;
   the FAILURES heading reads "none this turn" instead of "0 this turn".
 - Code City: a failed action with no file (such as a failed `npm test`) leaves a red scorch on
   the avenue until the same kind of work succeeds, and counts in the "N failing" stat.
@@ -122,5 +123,6 @@ First packaged version.
 - Neural Web recounts when the session changes instead of on a timer.
 - Code City's drones keep their size when the city has only a few buildings.
 
+[0.1.2]: https://github.com/malsadi/claudess/releases/tag/v0.1.2
 [0.1.1]: https://github.com/malsadi/claudess/releases/tag/v0.1.1
 [0.1.0]: https://github.com/malsadi/claudess/releases/tag/v0.1.0
