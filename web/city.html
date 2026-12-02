@@ -297,7 +297,7 @@ Stage.run(({ now, t, dt }) => {
   // commands: a car drives the avenue for as long as it runs
   cars.forEach((c, i) => {
     const sec = ((c.done ? c.a.end : Date.now()) - c.a.start) / 1000, f = (sec * 0.2 + i * 0.33) % 1
-    const st = streetOf(groups[i % groups.length]), gx = st.gx0 + (st.gx1 - st.gx0) * f, x = PX(gx, st.gy), y = PY(gx, st.gy)
+    const st = streetOf(groups[Math.floor(hash('st' + a.id) * groups.length)])   // its own street, kept when others clear, gx = st.gx0 + (st.gx1 - st.gx0) * f, x = PX(gx, st.gy), y = PY(gx, st.gy)
     const col = c.a.error ? RED : KINDS.run.color
     halo(x, y, s * 1.3, col, c.on ? 0.5 : 0.25)
     let kt = 0                                           // its light trail stops at the panel edge

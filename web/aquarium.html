@@ -89,7 +89,8 @@ Stage.run(({ now, t, dt }) => {
   const capH = px(mode === 'tiny' ? 18 : 26)
   const statsH = mode === 'full' && Stage.settings.numbers === 'on' ? px(20) : 0
   const top = m + (mode === 'tiny' ? 0 : px(30))
-  const bottom = H - m - capH - statsH
+  const room = Stage.notesRoom()                     // room for the failure line above the caption
+  const bottom = H - m - capH - statsH - room
   const tankH = Math.max(px(40), bottom - top)
   const sandH = mode === 'tiny' ? px(5) : Math.min(px(30), tankH * 0.07)
   const water = tankH - sandH
@@ -449,7 +450,7 @@ Stage.run(({ now, t, dt }) => {
   }
 
   // what is happening now, and the numbers in one line
-  let y = bottom + capH * 0.62
+  let y = bottom + room + capH * 0.62
   const caption = item ? (item.kind === 'you' ? item.label : `${KINDS[item.kind].verb} ${item.label}`) : thinking ? 'Thinking' : busy.length ? `Waiting on ${busy.length} helper${busy.length === 1 ? '' : 's'}` : 'Idle'
   const co = { size: mode === 'tiny' ? 12.5 : 17, weight: 600, maxWidth: W - 2 * m }
   const capBox = box(caption, W / 2, y, co)

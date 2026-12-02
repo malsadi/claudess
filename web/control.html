@@ -79,7 +79,7 @@ Stage.run(({ now, t, dt }) => {
   const scoped = opt.scope === 'turn' ? tActs : all          // Scope = This turn: SLOWEST and FAILURES read the open turn only
   const failList = scoped.filter(a => a.error).slice(ess ? -6 : -3).reverse()
   const files = [...S.files.values()].sort((a, b) => (b.reads + b.edits) - (a.reads + a.edits) || b.last - a.last).slice(0, 6)
-  const slow = scoped.filter(a => a.end).sort((a, b) => durOf(b) - durOf(a)).slice(0, 6)
+  const slow = scoped.slice().sort((a, b) => durOf(b) - durOf(a)).slice(0, 6)
   const agents = [...S.agents.values()].filter(g => !g.end)
   const elapsed = turn ? (turn.end || now) - turn.start : 0
 
@@ -277,7 +277,7 @@ Stage.run(({ now, t, dt }) => {
 
   add({ id: 'slow', title: 'SLOWEST', maxL: 2, h: l => T + R * 1.15 * rowsOf(slow.length, l),
     draw(x, y, w, l) {
-      if (!slow.length) { put(opt.scope === 'turn' ? 'nothing has finished this turn' : 'nothing has run yet', x, y + T + R * 0.5, 'l', 12, 400, DIM, 0.9, w); return }
+      if (!slow.length) { put(opt.scope === 'turn' ? 'nothing has run this turn' : 'nothing has run yet', x, y + T + R * 0.5, 'l', 12, 400, DIM, 0.9, w); return }
       const maxD = Math.max(1, durOf(slow[0]))
       slow.slice(0, rowsOf(slow.length, l)).forEach((a, i) => {
         const cy = y + T + R * 1.15 * i + R * 0.575

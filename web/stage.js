@@ -101,8 +101,9 @@ const Stage = (() => {
     replayed = true
     const from = Date.now() - 20000, recent = []
     for (const tn of S.turns) for (const a of tn.actions) if (a.start >= from && a.start <= Date.now() + 2000) recent.push(a)
-    for (const a of recent.slice(-5)) enqueue(a)
+    for (const a of recent.slice(-5)) { enqueue(a); replaying.add(a) }
   }
+  const replaying = new Set()          // replayed on open: shown again, but not counted as "waiting"
   function enqueue(item) { S.queue.push(item); while (S.queue.length > 8) S.queue.shift() }
 
   // ---- helpers (sub-agents): each keeps the record of its own work ---------------------------
@@ -233,7 +234,7 @@ const Stage = (() => {
       if (!a) return
       a.end = Math.max(a.start, t); a.error = !!ev.error
       const key = a.file || a.kind
-      const same = a.file || a.kind + ' ' + a.label
+      const same = a.kind + ' ' + (a.file || a.label)     // that very work: the same kind on the same file, command or search
       if (a.error) S.fail = { key: same, label: a.label, t }
       else if (S.fail && S.fail.key === same) S.fail = null          // the same work went through
       if (a.error) { S.cracks.push({ key, same, id: a.id, start: t, healed: 0 }); while (S.cracks.length > crackCap()) S.cracks.shift() }
@@ -258,7 +259,7 @@ const Stage = (() => {
 
   // Failures setting: how long a failure stays in S.cracks (red), so every design that reads it follows.
   //   fade  (default, as before): until the same work succeeds, and at most the last 4
-  //   fixed: until that very work succeeds (the same file, or the same command or search), however many
+  //   fixed: until that very work succeeds (the same kind of work on the same file, command or search), however many
   //          others fail meanwhile (up to 12); fade lets any success of the same kind or file clear it
   //   turn : for the whole turn, success or not (up to 12); a new turn clears them
   // A cleared crack gets c.healed (its clock time) and fades out over 1.4 s, as before.
@@ -291,9 +292,16 @@ const Stage = (() => {
   const RED = '#ff7a7a'
   // a failure older than 10 minutes is no longer news: the line is hidden (an open turn inside that window still shows it)
   const failText = () => S.fail && Date.now() - S.fail.t < 600000 ? `✕ ${S.fail.label} failed · ${clock(Date.now() - S.fail.t)} ago` : ''
+  function waitingCount() {
+    for (const a of replaying) if (!S.queue.includes(a)) replaying.delete(a)
+    return S.queue.length - replaying.size
+  }
+  const noteH = () => px((G.mode === 'tiny' ? 10.5 : 11.5) * 1.25 * textScale()) + px(8)
+  /** The height the note lines will take above the caption this frame, so a design can keep its own text clear of them. */
+  const notesRoom = () => noteH() * ((waitingCount() > 2 ? 1 : 0) + (failText() ? 1 : 0))
   function notes(cap) {
     const o = { size: G.mode === 'tiny' ? 10.5 : 11.5, weight: 500, maxWidth: G.W - 2 * G.m }
-    const n = S.queue.length, h = px(o.size * 1.25 * textScale()) + px(8)
+    const n = waitingCount(), h = noteH()
     G.caption = { x0: cap.x0, x1: cap.x1, y0: cap.y0 - px(5) - h * ((n > 2 ? 1 : 0) + (failText() ? 1 : 0)), y1: cap.y1 }
     let y = cap.y0 - px(5) - h / 2
     ctx.save(); ctx.globalCompositeOperation = 'source-over'; ctx.shadowBlur = 0
@@ -404,7 +412,7 @@ const Stage = (() => {
   }
   function loadSettings() {
     if (location.protocol === 'file:') return Promise.resolve(applySettings({}))
-    return fetch('/settings').then(r => r.json()).then(applySettings).catch(() => applySettings({}))
+    return fetch('/settings', { signal: AbortSignal.timeout(1500) }).then(r => r.json())  // a stalled feed must not hold the events back.then(applySettings).catch(() => applySettings({}))
   }
   function set(key, value) {
     if (!CHOICES[key] || !CHOICES[key].includes(value)) return
@@ -720,6 +728,7 @@ const Stage = (() => {
   const drawn = []                       // this frame's marked boxes, for the legend to keep clear of
   const area = (a, b) => Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0))
   function legend() {
+    if (isMini) return                      // not in the gallery thumbnails
     const o = { size: G.mode === 'full' ? 11 : 10, weight: 500 }
     ctx.save()
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'source-over'; ctx.shadowBlur = 0
@@ -772,5 +781,5 @@ const Stage = (() => {
 
   return { DESIGNS, run, turns, keep, helpers, calmer, sprite, light, halo, ring, settings, set, designSettings, background,
     /** Motion setting: true when the viewer asked for less movement. Read it each frame. */
-    get calm() { return settings.motion === 'reduced' }, chrome, sound, KINDS, S, G, isDemo, isCheck, isMini, hash, clip, connect, tick, working, notes, failText, agentLine, agentNow, agentTag, agentPlate, contextShare, summary, clock, ease, spanText, mount, px, tx, font, mark, fit, box, draw, plate, overlaps, endFrame, on: fn => listeners.push(fn) }
+    get calm() { return settings.motion === 'reduced' }, chrome, sound, KINDS, S, G, isDemo, isCheck, isMini, hash, clip, connect, tick, working, notes, notesRoom, failText, agentLine, agentNow, agentTag, agentPlate, contextShare, summary, clock, ease, spanText, mount, px, tx, font, mark, fit, box, draw, plate, overlaps, endFrame, on: fn => listeners.push(fn) }
 })()

@@ -92,7 +92,7 @@ Stage.run(({ now, t, dt }) => {
 
   // ---- layout: map, departures board and caption, all shares of the panel -----------------------
   const capH = px(mode === 'tiny' ? 20 : 30)
-  const top = m + (mode === 'tiny' ? 0 : px(34)), bottom = H - m - capH
+  const top = m + (mode === 'tiny' ? 0 : px(34)), bottom = H - m - capH - Stage.notesRoom()   // room for the failure line above the caption
   const wide = W > H * 1.5
   const rowH = px(mode === 'tiny' ? 15 : H > px(700) ? 27 : 21), headH = mode === 'tiny' ? 0 : px(24)
   let bx, by, bw, bh, rows
