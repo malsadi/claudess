@@ -82,6 +82,18 @@ Two details about sub-agents are worth knowing, because both were bugs once:
 An action is `{ id, kind, label, file, start, end, error }`. `kind` is one of `read`, `edit`,
 `run`, `find`, `web`, `agent`, `other`; `Stage.KINDS[kind]` gives its colour and verb.
 
+**Colours.** The pages draw only in the terminal's colours. The feed serves them as `terminal.js`
+(`window.CLAUDESS_TERMINAL = { bg, fg, palette }`), which every page loads before `stage.js`. The
+claudess window sends the exact colours of its terminal to `POST /terminal` at start and whenever
+the profile or the desktop theme changes, then reloads the page. Run alone, the feed reads the
+default GNOME Terminal profile with `gsettings`. `stage.js` wraps the canvas's `fillStyle`,
+`strokeStyle`, `shadowColor` and gradient stops, so a design keeps its dark-sky drawing colours and
+every one is translated on the way in. The `KINDS` colours and failure red map to the palette's
+blue, yellow, green, cyan, magenta and red. Greys map to shades between the background and the text
+colour, and any other colour maps to the nearest of the six, faded as dark as it was. On a light
+background, `'lighter'` and `'screen'` become `'multiply'`, so glows darken instead of vanishing.
+`Stage.term` holds the colours (`bg`, `fg`, `palette`, `dark`, and `red` … `cyan`).
+
 A sub-agent record carries its own progress:
 
 | Field | What it holds |
@@ -135,7 +147,7 @@ Rules every design follows:
 1. Draw only facts of the session. If something moves, it stands for something real.
 2. Lay everything out as a share of the panel, and respect `G.mode`.
 3. Put every label through `box` and `draw`, and never let two overlap.
-4. Respect the settings: `Stage.settings.labels`, `.numbers`, `.pace`, `.sound`, `.theme`, and
+4. Respect the settings: `Stage.settings.labels`, `.numbers`, `.pace`, `.sound`, and
    `Stage.calm` (true when Motion is reduced). Offset a label from a shape or another line with
    `Stage.tx(n)`, which grows with the Text size setting, rather than `px(n)`.
 

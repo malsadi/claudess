@@ -133,8 +133,11 @@ Every number, plainly, as a printed log.
 
 ## Shared by all
 
-- **Colours:** blue reading, orange editing, green running, teal searching and fetching,
-  purple sub-agents and other tools, red failures.
+- **Colours:** only the terminal's own (see the README). The terminal palette's blue is reading,
+  yellow editing, green running, cyan searching and fetching, magenta sub-agents and other tools,
+  red failures; everything else is a shade between its background and its text colour. Designs
+  are written in dark-sky drawing colours, and `stage.js` translates each one on its way to the
+  canvas.
 - **Caption:** what is happening now. When only sub-agents are still working it reads
   "Waiting on N helpers".
 - **Labels in tight spaces:** a name is shortened before its step count is; when no label

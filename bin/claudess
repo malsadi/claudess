@@ -26,6 +26,7 @@ import socket
 import subprocess
 import sys
 import time
+import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))   # the claudess folder
 FEED = os.path.join(ROOT, "feed", "server.js")
@@ -86,19 +87,62 @@ def read_settings():
     except (OSError, ValueError):
         return {}
 
-# the colours of Ubuntu's own terminal, so Claude Code looks the way it does there
-BACKGROUND = "#300a24"
-FOREGROUND = "#ffffff"
+# GNOME Terminal's own palette, for a desktop without GNOME Terminal's settings
 PALETTE = [
-    "#2e3436", "#cc0000", "#4e9a06", "#c4a000", "#3465a4", "#75507b", "#06989a", "#d3d7cf",
-    "#555753", "#ef2929", "#8ae234", "#fce94f", "#729fcf", "#ad7fa8", "#34e2e2", "#eeeeec",
+    "#171421", "#c01c28", "#26a269", "#a2734c", "#12488b", "#a347ba", "#2aa1b3", "#d0cfcc",
+    "#5e5c64", "#f66151", "#33da7a", "#e9ad0c", "#2a7bde", "#c061cb", "#33c7de", "#ffffff",
 ]
+PROFILES = "org.gnome.Terminal.ProfilesList"
+PROFILE = "org.gnome.Terminal.Legacy.Profile"
 
 
 def rgba(text):
     color = Gdk.RGBA()
     color.parse(text)
     return color
+
+
+def hex_of(text):
+    color = rgba(text) if isinstance(text, str) else text
+    return "#%02x%02x%02x" % tuple(round(v * 255) for v in (color.red, color.green, color.blue))
+
+
+def terminal_profile():
+    """The default profile of GNOME Terminal as a Gio.Settings, or None when there is no GNOME Terminal."""
+    source = Gio.SettingsSchemaSource.get_default()
+    if not source or not source.lookup(PROFILES, True) or not source.lookup(PROFILE, True):
+        return None   # asking for a schema that is not installed would stop the program
+    try:
+        uuid = Gio.Settings.new(PROFILES).get_string("default")
+        return Gio.Settings.new_with_path(PROFILE, f"/org/gnome/terminal/legacy/profiles:/:{uuid}/") if uuid else None
+    except Exception:
+        return None
+
+
+def terminal_colors(profile, style):
+    """The colours of the person's own terminal: GNOME Terminal's default profile, exactly as it shows them.
+    A profile that follows the desktop (the usual case) takes the text and background colours of the theme,
+    light or dark. Returns {bg, fg, palette, bold, bold_is_bright}; the visual draws with these and no others."""
+    found = {"bold": None, "bold_is_bright": False}
+    ok_fg, fg = style.lookup_color("theme_text_color")
+    ok_bg, bg = style.lookup_color("theme_base_color")
+    found["fg"] = hex_of(fg) if ok_fg else "#000000"
+    found["bg"] = hex_of(bg) if ok_bg else "#ffffff"
+    found["palette"] = PALETTE
+    if profile:
+        try:
+            palette = [hex_of(c) for c in profile.get_strv("palette")]
+            if len(palette) == 16:
+                found["palette"] = palette
+            if not profile.get_boolean("use-theme-colors"):
+                found["fg"] = hex_of(profile.get_string("foreground-color"))
+                found["bg"] = hex_of(profile.get_string("background-color"))
+            if not profile.get_boolean("bold-color-same-as-fg"):
+                found["bold"] = hex_of(profile.get_string("bold-color"))
+            found["bold_is_bright"] = profile.get_boolean("bold-is-bright")
+        except Exception:
+            pass
+    return found
 
 
 def free_port():
@@ -130,6 +174,16 @@ def start_feed():
     return feed, f"http://127.0.0.1:{port}/"
 
 
+def send_colors(url, found):
+    """Gives the feed the terminal's colours; the pages read them from its terminal.js."""
+    body = json.dumps({k: found[k] for k in ("bg", "fg", "palette")}).encode()
+    try:
+        request = urllib.request.Request(url + "terminal", data=body, headers={"Content-Type": "application/json"})
+        urllib.request.urlopen(request, timeout=1).close()
+    except OSError:
+        pass   # the feed is gone: the pages fall back to GNOME's defaults
+
+
 class Window(Gtk.Window):
     def __init__(self, url, command):
         super().__init__(title="Claudess")
@@ -142,18 +196,15 @@ class Window(Gtk.Window):
         except Exception:
             font = "Monospace 12"
         self.terminal.set_font(Pango.FontDescription(font))
-        self.terminal.set_colors(rgba(FOREGROUND), rgba(BACKGROUND), [rgba(c) for c in PALETTE])
         self.terminal.set_scrollback_lines(10000)
         self.terminal.set_mouse_autohide(True)
         self.terminal.set_allow_hyperlink(True)
-        self.terminal.set_bold_is_bright(False)
         self.terminal.connect("child-exited", self.on_exit)
         self.terminal.connect("window-title-changed", lambda t: self.set_title(t.get_window_title() or "Claudess"))
 
         self.view = None
         if url:
             self.view = WebKit2.WebView()
-            self.view.set_background_color(rgba("#070912"))
             # sound is a setting the person turns on; it must not wait for a click each start
             self.view.get_settings().set_media_playback_requires_user_gesture(False)
             self.base = url
@@ -168,7 +219,7 @@ class Window(Gtk.Window):
             if CHECK:
                 page = "nebula.html" + ("" if os.environ.get("CLAUDESS_LIVE") else "?demo=read")
             self.view.connect("load-changed", self.on_load)
-            self.view.load_uri(url + page)
+            self.page = url + page
             self.view.set_size_request(320, -1)
 
         self.layout = None
@@ -184,6 +235,14 @@ class Window(Gtk.Window):
             self.watch.connect("changed", lambda *_: self.apply_layout(read_settings().get("layout", "side")))
         else:
             self.add(self.terminal)
+
+        # the terminal's own colours, here and in the visual; followed when the profile or the desktop theme changes
+        self.colors = None
+        self.profile = terminal_profile()
+        self.apply_colors()
+        if self.profile:
+            self.profile.connect("changed", lambda *_: self.colors_changed())
+        self.connect("style-updated", lambda *_: self.colors_changed())
 
         self.connect("key-press-event", self.on_key)
         self.connect("destroy", Gtk.main_quit)
@@ -203,6 +262,31 @@ class Window(Gtk.Window):
             None,
         )
         self.terminal.grab_focus()
+
+    def apply_colors(self):
+        """Gives the terminal and the visual the terminal's colours. Returns False, for GLib.timeout_add."""
+        self.pending = False
+        found = terminal_colors(self.profile, self.get_style_context())
+        if found == self.colors:
+            return False
+        first = self.colors is None
+        self.colors = found
+        self.terminal.set_colors(rgba(found["fg"]), rgba(found["bg"]), [rgba(c) for c in found["palette"]])
+        self.terminal.set_color_bold(rgba(found["bold"]) if found["bold"] else None)
+        self.terminal.set_bold_is_bright(found["bold_is_bright"])
+        if self.view:
+            self.view.set_background_color(rgba(found["bg"]))
+            send_colors(self.base, found)
+            if first:
+                self.view.load_uri(self.page)
+            else:
+                self.view.reload()
+        return False
+
+    def colors_changed(self):
+        if not getattr(self, "pending", False):
+            self.pending = True
+            GLib.timeout_add(250, self.apply_colors)
 
     def on_load(self, view, event):
         # remember which design is on screen, so the next start opens it
@@ -305,6 +389,8 @@ def self_check(window):
         out.write((text[0] if isinstance(text, tuple) else text) or "")
         box = window.terminal.get_allocation()
         out.write(f"\nterminal {window.terminal.get_column_count()}x{window.terminal.get_row_count()} cells, {box.width}x{box.height} px\n")
+        found = window.colors
+        out.write(f"colours: background {found['bg']}, text {found['fg']}, palette {' '.join(found['palette'])}\n")
 
     def done(view, result):
         try:

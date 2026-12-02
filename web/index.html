@@ -1,19 +1,19 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>claudess</title>
 <style>
-  :root{--bg:#07090f;--fg:#e8ecf5;--dim:#8691a8}
+  :root{--bg:var(--term-bg);--fg:var(--term-fg);--dim:color-mix(in srgb,var(--term-fg) 60%,var(--term-bg));--line:color-mix(in srgb,var(--term-fg) 14%,transparent)}
   *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
   main{max-width:1280px;margin:0 auto;padding:34px 16px 60px}
   h1{margin:0;font-size:clamp(26px,4vw,40px);letter-spacing:-.02em} p.lead{color:var(--dim);max-width:70ch;margin:8px 0 22px}
   .bar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:22px}
-  .pill{padding:7px 14px;border-radius:999px;border:1px solid rgba(255,255,255,.14);background:rgba(18,22,34,.8);color:var(--fg);font:inherit;font-size:13.5px;cursor:pointer}
-  .pill.on{background:#e8ecf5;color:#07090f;border-color:#e8ecf5} .keys{color:var(--dim);font-size:13px}
+  .pill{padding:7px 14px;border-radius:999px;border:1px solid var(--line);background:var(--bg);color:var(--fg);font:inherit;font-size:13.5px;cursor:pointer}
+  .pill.on{background:var(--fg);color:var(--bg);border-color:var(--fg)} .keys{color:var(--dim);font-size:13px}
   .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:16px}
-  a.card{display:block;border-radius:14px;overflow:hidden;border:1px solid rgba(255,255,255,.1);background:#0c1019;color:inherit;text-decoration:none;transition:transform .15s,border-color .15s}
-  a.card:hover{transform:translateY(-3px);border-color:rgba(255,255,255,.4)}
-  .shot{position:relative;aspect-ratio:16/10;background:#05070d;overflow:hidden}
+  a.card{display:block;border-radius:14px;overflow:hidden;border:1px solid var(--line);background:var(--bg);color:inherit;text-decoration:none;transition:transform .15s,border-color .15s}
+  a.card:hover{transform:translateY(-3px);border-color:color-mix(in srgb,var(--fg) 45%,transparent)}
+  .shot{position:relative;aspect-ratio:16/10;background:var(--bg);overflow:hidden}
   .shot iframe{position:absolute;left:0;top:0;width:250%;height:250%;transform:scale(.4);transform-origin:0 0;border:0;pointer-events:none}
-  .shot .ph{position:absolute;inset:0;display:grid;place-items:center;font-size:64px;font-weight:800;color:rgba(255,255,255,.07)}
+  .shot .ph{position:absolute;inset:0;display:grid;place-items:center;font-size:64px;font-weight:800;color:color-mix(in srgb,var(--fg) 8%,transparent)}
   .meta{padding:12px 14px 14px} .meta b{display:block;font-size:16px} .meta span{color:var(--dim);font-size:13.5px}
 </style></head>
 <body><main>
@@ -26,7 +26,7 @@
   </div>
   <div class="grid" id="grid"></div>
 </main>
-<script src="stage.js"></script><script>
+<script src="terminal.js"></script><script src="stage.js"></script><script>
 let demo = false;
 const grid = document.getElementById('grid'), cards = [];
 Stage.DESIGNS.forEach(([file, title, desc], i) => {

@@ -5,13 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Nebula</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #070912; overflow: hidden; }
+  html, body { margin: 0; height: 100%; background: var(--term-bg); overflow: hidden; }
   canvas { display: block; width: 100vw; height: 100vh; }
 </style>
 </head>
 <body>
 <canvas id="view"></canvas>
-<script src="stage.js"></script>
+<script src="terminal.js"></script><script src="stage.js"></script>
 <script>
 // Nebula, the instrument. Every part of the picture is a reading of the real session:
 //   outer ring   the clock of this turn; each action is an arc, placed when it happened

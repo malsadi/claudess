@@ -11,6 +11,7 @@
 // As a module:  const { start } = require('./feed/server'); const feed = await start({ root, port })
 'use strict';
 const http = require('http'), fs = require('fs'), path = require('path'), os = require('os');
+const { execFileSync } = require('child_process');
 const { StringDecoder } = require('string_decoder');
 
 const WEB = path.join(__dirname, '..', 'web');
@@ -35,7 +36,7 @@ function projectDir(cwd, root = DEFAULT_ROOT) {
 // the first value of each is the default; design rows are named "<design>.<key>" so designs cannot clash
 const SPAN = ['auto', '1m', '5m'];
 const ALLOWED = { layout: ['side', 'top', 'full'], pace: ['fast', 'normal', 'slow', 'live'], labels: ['full', 'short', 'off'],
-  numbers: ['on', 'off'], sound: ['off', 'on'], theme: ['navy', 'aubergine', 'black'],
+  numbers: ['on', 'off'], sound: ['off', 'on'],
   failures: ['fade', 'fixed', 'turn'], legend: ['off', 'on'], text: ['normal', 'large'], motion: ['full', 'reduced'],
   history: ['session', 'last3', 'turn'], agents: ['full', 'list', 'hidden'],
   'nebula.span': SPAN, 'radar.span': SPAN, 'orchestra.span': SPAN, 'timeline.span': SPAN,
@@ -50,6 +51,43 @@ function defaultSettingsFile() {
   return path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'claudess', 'settings.json');
 }
 
+// ---- the terminal's colours: the pages draw with these and no others ---------------------------
+// { bg, fg, palette: 16 × #rrggbb }. The claudess window sends the exact colours of its terminal (POST /terminal).
+// Run on its own (claudess-web), the feed reads the default GNOME Terminal profile with gsettings, which ships
+// with Ubuntu; elsewhere it has none and the pages use the GNOME defaults.
+const HEX = /^#[0-9a-f]{6}$/;
+function cleanTerminal(o) {
+  if (!o || typeof o !== 'object') return null;
+  const c = (v) => String(v || '').trim().toLowerCase();
+  const t = { bg: c(o.bg), fg: c(o.fg), palette: Array.isArray(o.palette) ? o.palette.map(c) : [] };
+  return HEX.test(t.bg) && HEX.test(t.fg) && t.palette.length === 16 && t.palette.every((x) => HEX.test(x)) ? t : null;
+}
+const toHex = (v) => {                 // '#rrggbb', '#rrrrggggbbbb' or 'rgb(r,g,b)' as gsettings may give them
+  v = String(v).trim();
+  let m = v.match(/^#([0-9a-f]{6})$/i); if (m) return '#' + m[1].toLowerCase();
+  m = v.match(/^#([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]{4})$/i); if (m) return '#' + m.slice(1).map((x) => x.slice(0, 2)).join('').toLowerCase();
+  m = v.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+  return m ? '#' + m.slice(1, 4).map((x) => Number(x).toString(16).padStart(2, '0')).join('') : '';
+};
+function gnomeTerminal() {
+  if (process.platform !== 'linux') return null;
+  try {
+    const get = (...a) => execFileSync('gsettings', ['get', ...a], { encoding: 'utf8', timeout: 1500, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    const id = get('org.gnome.Terminal.ProfilesList', 'default').replace(/'/g, '');
+    const at = `org.gnome.Terminal.Legacy.Profile:/org/gnome/terminal/legacy/profiles:/:${id}/`;
+    const palette = (get(at, 'palette').match(/'[^']*'/g) || []).map((x) => toHex(x.slice(1, -1)));
+    let bg, fg;
+    if (get(at, 'use-theme-colors') === 'true') {
+      // the profile follows the desktop: the colours of Ubuntu's theme, light or dark
+      const dark = /dark/.test(get('org.gnome.desktop.interface', 'color-scheme') + get('org.gnome.desktop.interface', 'gtk-theme'));
+      [bg, fg] = dark ? ['#272727', '#ffffff'] : ['#ffffff', '#000000'];
+    } else {
+      bg = toHex(get(at, 'background-color').replace(/'/g, '')); fg = toHex(get(at, 'foreground-color').replace(/'/g, ''));
+    }
+    return cleanTerminal({ bg, fg, palette });
+  } catch { return null; }
+}
+
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
 
 /**
@@ -62,6 +100,7 @@ function start(opts = {}) {
   const webDir = opts.web || WEB;
   const clients = new Set();
   let history = [];
+  let terminal;                      // the terminal's colours; read on first use when the window has not sent them
 
   function send(ev) {
     if (!ev.t || isNaN(ev.t)) ev.t = Date.now();
@@ -256,6 +295,18 @@ function start(opts = {}) {
         try { fs.mkdirSync(path.dirname(SETTINGS), { recursive: true }); fs.writeFileSync(SETTINGS, JSON.stringify(cleanSettings(JSON.parse(body)))); } catch {}
         res.writeHead(204); res.end();
       });
+    } else if (req.method === 'GET' && url === '/terminal.js') {
+      if (terminal === undefined) terminal = opts.terminal !== undefined ? cleanTerminal(opts.terminal) : gnomeTerminal();
+      res.writeHead(200, { 'Content-Type': TYPES['.js'], 'Cache-Control': 'no-cache' });
+      res.end(`window.CLAUDESS_TERMINAL = ${JSON.stringify(terminal)}\n`);
+    } else if (req.method === 'POST' && url === '/terminal') {
+      let body = '';
+      req.on('data', (d) => { body += d; if (body.length > 4096) req.destroy(); });
+      req.on('end', () => {
+        let t = null; try { t = cleanTerminal(JSON.parse(body)); } catch {}
+        if (t) terminal = t;
+        res.writeHead(t ? 204 : 400); res.end();
+      });
     } else if (req.method === 'POST' && url === '/hook') {
       let body = '';
       req.on('data', (d) => { body += d; if (body.length > 1e6) req.destroy(); });
@@ -287,7 +338,7 @@ function start(opts = {}) {
   });
 }
 
-module.exports = { start, projectDir, cleanSettings, DEFAULT_ROOT };
+module.exports = { start, projectDir, cleanSettings, cleanTerminal, DEFAULT_ROOT };
 
 if (require.main === module) {
   const port = process.env.PORT ? Number(process.env.PORT) : 4777;

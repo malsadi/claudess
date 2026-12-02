@@ -3,6 +3,22 @@
 Notable changes to claudess. The format follows [Keep a Changelog](https://keepachangelog.com),
 and versions follow [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Changed
+
+- claudess now draws only in your terminal's own colours. The window reads the default GNOME
+  Terminal profile (background, text, 16-colour palette, bold colour) or, when the profile follows
+  the system, the light or dark theme's colours. Before, it forced Ubuntu's old purple palette. The
+  window follows the profile and the theme when they change. The visual, the top bar, the Settings
+  panel and the gallery use the same colours: every colour the 13 designs draw is translated onto
+  the terminal's palette, and glows darken instead of brighten on a light background.
+  `claudess-web` reads the same profile, or uses GNOME's defaults where there is none.
+
+### Removed
+
+- The Background setting (navy, terminal, black). The background is always the terminal's.
+
 ## [0.1.2] - 2026-12-02
 
 ### Added
