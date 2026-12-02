@@ -13,83 +13,6 @@
 const Stage = (() => {
   // the tab's icon: the claudess mark, from this folder
   { const ic = document.createElement('link'); ic.rel = 'icon'; ic.type = 'image/svg+xml'; ic.href = 'icon.svg'; document.head.append(ic) }
-
-  // ---- 0. Colours: the terminal's own, and no others ----------------------------------------
-  // terminal.js (written by the feed, loaded before this file) holds the colours of the terminal claudess runs in:
-  // { bg, fg, palette: 16 × #rrggbb }. Without it (a file opened directly, another system) the GNOME defaults stand in,
-  // light or dark as the system is set.
-  const TERM = (() => {
-    const t = window.CLAUDESS_TERMINAL
-    const ok = c => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c)
-    if (t && ok(t.bg) && ok(t.fg) && Array.isArray(t.palette) && t.palette.length === 16 && t.palette.every(ok)) return t
-    const darkSystem = window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches
-    return { bg: darkSystem ? '#272727' : '#ffffff', fg: darkSystem ? '#ffffff' : '#000000',
-      palette: ['#171421', '#c01c28', '#26a269', '#a2734c', '#12488b', '#a347ba', '#2aa1b3', '#d0cfcc',
-        '#5e5c64', '#f66151', '#33da7a', '#e9ad0c', '#2a7bde', '#c061cb', '#33c7de', '#ffffff'] }
-  })()
-  const rgbOf = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16))
-  const hexOf = c => '#' + c.map(v => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('')
-  const lum = h => { const [r, g, b] = rgbOf(h).map(v => (v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * r + 0.7152 * g + 0.0722 * b }
-  const contrast = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05) }
-  const hueOf = ([r, g, b]) => { const M = Math.max(r, g, b), m = Math.min(r, g, b), d = M - m; if (!d) return 0
-    const h = M === r ? (g - b) / d % 6 : M === g ? (b - r) / d + 2 : (r - g) / d + 4; return (h * 60 + 360) % 360 }
-  TERM.dark = lum(TERM.bg) < lum(TERM.fg)
-  // the six colours: of each pair (normal, bright) the one that stands out more on this background
-  const TONE = {}
-  ;['red', 'green', 'yellow', 'blue', 'magenta', 'cyan'].forEach((name, i) => {
-    const a = TERM.palette[i + 1], b = TERM.palette[i + 9]
-    TONE[name] = contrast(a, TERM.bg) >= contrast(b, TERM.bg) ? a : b
-  })
-  const HUES = Object.values(TONE).map(c => ({ c, rgb: rgbOf(c), h: hueOf(rgbOf(c)) }))
-  const mix = (a, b, t) => { const x = rgbOf(a), y = rgbOf(b); return hexOf(x.map((v, i) => v + (y[i] - v) * t)) }
-  document.documentElement.style.setProperty('--term-bg', TERM.bg)
-  document.documentElement.style.setProperty('--term-fg', TERM.fg)
-  document.documentElement.style.background = TERM.bg
-
-  // The designs were drawn as light on a dark sky. Every colour they set on a canvas is translated here, on its
-  // way in: a grey becomes a shade between the terminal's background (dark end) and its text colour (light end);
-  // a colour becomes the nearest of the terminal's six, faded toward the background as dark as it was. Glows that
-  // add light ('lighter', 'screen') darken instead ('multiply') when the background is light, so they still show.
-  const native = { fill: Object.getOwnPropertyDescriptor(CanvasRenderingContext2D.prototype, 'fillStyle'),
-    stroke: Object.getOwnPropertyDescriptor(CanvasRenderingContext2D.prototype, 'strokeStyle'),
-    shadow: Object.getOwnPropertyDescriptor(CanvasRenderingContext2D.prototype, 'shadowColor'),
-    blend: Object.getOwnPropertyDescriptor(CanvasRenderingContext2D.prototype, 'globalCompositeOperation'),
-    stop: CanvasGradient.prototype.addColorStop }
-  // the colours of the kinds of work (Stage.KINDS) and of failure always become these exact terminal colours
-  const ROLE = { '#5aa2ff': TONE.blue, '#ffa64d': TONE.yellow, '#6fe08a': TONE.green, '#4fd8d2': TONE.cyan, '#b98cff': TONE.magenta, '#ff7a7a': TONE.red }
-  const reader = document.createElement('canvas').getContext('2d')     // reads any CSS colour into numbers
-  const seen = new Map()
-  function termColor(css) {
-    if (typeof css !== 'string') return css                            // a gradient or a pattern: its stops are translated
-    let out = seen.get(css)
-    if (out !== undefined) return out
-    native.fill.set.call(reader, '#010203'); native.fill.set.call(reader, css)
-    const read = native.fill.get.call(reader)
-    if (read === '#010203' && css.replace(/\s/g, '').toLowerCase() !== '#010203') out = css   // not a colour: left to the canvas to refuse
-    else {
-      const m = read[0] === '#' ? [...rgbOf(read), 1] : read.match(/[\d.]+/g).map(Number)
-      const [r, g, b, a = 1] = m, hi = Math.max(r, g, b), lo = Math.min(r, g, b), light = (hi + lo) / 510
-      let hex = ROLE[hexOf([r, g, b])]
-      if (hex) { /* a kind of work, or failure */ }
-      else if (hi - lo < 40) hex = mix(TERM.bg, TERM.fg, Math.max(0, Math.min(1, (light - 0.05) / 0.85)))
-      else {
-        const h = hueOf([r, g, b])
-        const near = HUES.reduce((best, k) => { const d = Math.min(Math.abs(k.h - h), 360 - Math.abs(k.h - h)); return d < best.d ? { c: k.c, d } : best }, { c: HUES[0].c, d: 1e9 })
-        hex = mix(TERM.bg, near.c, Math.max(0, Math.min(1, hi / 255 / 0.75)))
-      }
-      out = a >= 1 ? hex : `rgba(${rgbOf(hex).join(',')},${a})`
-    }
-    if (seen.size > 20000) seen.clear()
-    seen.set(css, out)
-    return out
-  }
-  const swap = (key, fn) => Object.defineProperty(CanvasRenderingContext2D.prototype, key === 'fill' ? 'fillStyle' : key === 'stroke' ? 'strokeStyle' : key === 'shadow' ? 'shadowColor' : 'globalCompositeOperation',
-    { configurable: true, enumerable: native[key].enumerable, get: native[key].get, set(v) { native[key].set.call(this, fn(v)) } })
-  swap('fill', termColor); swap('stroke', termColor); swap('shadow', termColor)
-  swap('blend', v => !TERM.dark && (v === 'lighter' || v === 'screen') ? 'multiply' : v)
-  CanvasGradient.prototype.addColorStop = function (at, css) { return native.stop.call(this, at, termColor(css)) }
-  /** The terminal's colours: bg, fg, palette (16), dark, and its six tones by name (red, green, ...). */
-  const term = { ...TERM, ...TONE }
   // every design: file name, title, one line for the gallery
   const DESIGNS = [
     ['nebula', 'Nebula', 'An instrument: the turn as a clock, context as the cloud, files as bodies'],
@@ -107,9 +30,9 @@ const Stage = (() => {
     ['control', 'Mission Control', 'Every number, plainly'],
   ]
   const KINDS = {
-    read: { color: '#5aa2ff', verb: 'Reading' },        // these are drawing colours: the terminal's blue,
-    edit: { color: '#ffa64d', verb: 'Editing' },        // yellow, green, cyan, magenta and text colour
-    run: { color: '#6fe08a', verb: 'Running' },         // are what reaches the screen (see ROLE above)
+    read: { color: '#5aa2ff', verb: 'Reading' },
+    edit: { color: '#ffa64d', verb: 'Editing' },
+    run: { color: '#6fe08a', verb: 'Running' },
     find: { color: '#4fd8d2', verb: 'Searching' },
     web: { color: '#4fd8d2', verb: 'Fetching' },
     agent: { color: '#b98cff', verb: 'Agent' },
@@ -366,7 +289,7 @@ const Stage = (() => {
 
   /** The failure line and the waiting badge by the caption. cap is the caption's measured box; both are drawn
    *  just above it (the badge beside it when there is room), on the shared plate. */
-  const RED = '#ff7a7a'          // the terminal's red on screen
+  const RED = '#ff7a7a'
   // a failure older than 10 minutes is no longer news: the line is hidden (an open turn inside that window still shows it)
   const failText = () => S.fail && Date.now() - S.fail.t < 600000 ? `✕ ${S.fail.label} failed · ${clock(Date.now() - S.fail.t)} ago` : ''
   function waitingCount() {
@@ -477,7 +400,9 @@ const Stage = (() => {
   option('agents', 'Sub-agents', { full: 'Full', list: 'List', hidden: 'Hidden' })   // list: a compact roster instead of each design's own drawing
   option('motion', 'Motion', { full: 'Full', reduced: 'Reduced' })      // reduced: designs move less (Stage.calm)
   option('sound', 'Sound', { off: 'Off', on: 'On' })
-  const background = () => '#070912'       // the drawing colour of the sky: on screen, the terminal's own background
+  option('theme', 'Background', { navy: 'Navy', aubergine: 'Terminal', black: 'Black' })
+  const BACKGROUNDS = { navy: '#070912', aubergine: '#300a24', black: '#000000' }
+  const background = () => BACKGROUNDS[settings.theme] || BACKGROUNDS.navy
   let saved = {}                         // the settings file as last read or written: keeps rows this page does not know
   function applySettings(o) {
     if (o && o !== settings) saved = { ...o }
@@ -550,18 +475,18 @@ const Stage = (() => {
     const css = document.createElement('style')
     css.textContent = `
       .st-bar{position:fixed;top:8px;left:10px;display:flex;gap:6px;z-index:5;font:12.5px ui-sans-serif,system-ui,"Ubuntu",sans-serif}
-      .st-bar a,.st-bar button{padding:4px 11px;border-radius:999px;border:1px solid color-mix(in srgb,var(--term-fg) 16%,transparent);background:color-mix(in srgb,var(--term-bg) 85%,transparent);color:color-mix(in srgb,var(--term-fg) 80%,var(--term-bg));text-decoration:none;white-space:nowrap;font:inherit;cursor:pointer}
-      .st-bar a:hover,.st-bar button:hover{border-color:color-mix(in srgb,var(--term-fg) 50%,transparent);color:var(--term-fg)}
+      .st-bar a,.st-bar button{padding:4px 11px;border-radius:999px;border:1px solid rgba(255,255,255,.14);background:rgba(18,22,34,.8);color:#c9d2ee;text-decoration:none;white-space:nowrap;font:inherit;cursor:pointer}
+      .st-bar a:hover,.st-bar button:hover{border-color:rgba(255,255,255,.45);color:#fff}
       .st-panel{position:fixed;top:42px;left:10px;z-index:6;box-sizing:border-box;width:min(330px,calc(100vw - 20px));max-height:calc(100vh - 52px);overflow:auto;overscroll-behavior:contain;
-        padding:12px 14px;border-radius:12px;border:1px solid color-mix(in srgb,var(--term-fg) 18%,transparent);background:color-mix(in srgb,var(--term-bg) 97%,transparent);color:var(--term-fg);font:12.5px ui-sans-serif,system-ui,"Ubuntu",sans-serif;display:none}
+        padding:12px 14px;border-radius:12px;border:1px solid rgba(255,255,255,.16);background:rgba(14,18,30,.96);color:#e8ecf5;font:12.5px ui-sans-serif,system-ui,"Ubuntu",sans-serif;display:none}
       .st-panel.open{display:block}
       .st-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:5px 0}
-      .st-row>span{color:color-mix(in srgb,var(--term-fg) 65%,var(--term-bg))}
-      .st-seg{display:flex;border:1px solid color-mix(in srgb,var(--term-fg) 18%,transparent);border-radius:8px;overflow:hidden}
-      .st-seg button{padding:4px 9px;border:0;background:transparent;color:color-mix(in srgb,var(--term-fg) 80%,var(--term-bg));font:inherit;cursor:pointer}
-      .st-seg button.on{background:var(--term-fg);color:var(--term-bg)}
-      .st-head{margin-top:8px;padding-top:9px;border-top:1px solid color-mix(in srgb,var(--term-fg) 16%,transparent);color:var(--term-fg);font-weight:600}
-      .st-note{color:color-mix(in srgb,var(--term-fg) 55%,var(--term-bg));font-size:11.5px;margin-top:6px}
+      .st-row>span{color:#9aa8cc}
+      .st-seg{display:flex;border:1px solid rgba(255,255,255,.16);border-radius:8px;overflow:hidden}
+      .st-seg button{padding:4px 9px;border:0;background:transparent;color:#c9d2ee;font:inherit;cursor:pointer}
+      .st-seg button.on{background:#e8ecf5;color:#070912}
+      .st-head{margin-top:8px;padding-top:9px;border-top:1px solid rgba(255,255,255,.14);color:#e8ecf5;font-weight:600}
+      .st-note{color:#7f8fb8;font-size:11.5px;margin-top:6px}
       @media (max-width:299px),(max-height:329px){.st-bar,.st-panel{display:none!important}}`
     document.head.append(css)
     bar = document.createElement('div'); bar.className = 'st-bar'
@@ -660,7 +585,7 @@ const Stage = (() => {
   }
 
   /** Runs a design: each frame it moves the session along, clears the panel to the chosen
-   *  background (the terminal's), calls draw({ now, t, dt }) and records the containment result.
+   *  background, calls draw({ now, t, dt }) and records the containment result.
    *  now: clock time in ms; t: seconds since start, for motion; dt: seconds since last frame. */
   function run(drawFrame) {
     let last = performance.now() / 1000
@@ -854,7 +779,7 @@ const Stage = (() => {
     document.documentElement.dataset.mode = G.mode
   }
 
-  return { DESIGNS, term, run, turns, keep, helpers, calmer, sprite, light, halo, ring, settings, set, designSettings, background,
+  return { DESIGNS, run, turns, keep, helpers, calmer, sprite, light, halo, ring, settings, set, designSettings, background,
     /** Motion setting: true when the viewer asked for less movement. Read it each frame. */
     get calm() { return settings.motion === 'reduced' }, chrome, sound, KINDS, S, G, isDemo, isCheck, isMini, hash, clip, connect, tick, working, notes, notesRoom, failText, agentLine, agentNow, agentTag, agentPlate, contextShare, summary, clock, ease, spanText, mount, px, tx, font, mark, fit, box, draw, plate, overlaps, endFrame, on: fn => listeners.push(fn) }
 })()

@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs'), os = require('os'), path = require('path'), http = require('http');
-const { start, projectDir, cleanSettings, cleanTerminal } = require('../feed/server');
+const { start, projectDir, cleanSettings } = require('../feed/server');
 const sample = require('../samples/sample');
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'claudess-test-'));
@@ -144,9 +144,9 @@ test('settings keep only known names and values', async (t) => {
   t.after(() => feed.close().then(() => fs.rmSync(dir, { recursive: true, force: true })));
 
   assert.deepEqual(JSON.parse((await request(feed, 'GET', '/settings')).text), {}, 'no file yet');
-  await request(feed, 'POST', '/settings', JSON.stringify({ pace: 'slow', legend: 'on', theme: 'black', layout: 'sideways', evil: '../../x', sound: 1 }));
-  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { pace: 'slow', legend: 'on' }, 'the old Background setting is dropped too');
-  assert.deepEqual(JSON.parse((await request(feed, 'GET', '/settings')).text), { pace: 'slow', legend: 'on' });
+  await request(feed, 'POST', '/settings', JSON.stringify({ pace: 'slow', theme: 'black', layout: 'sideways', evil: '../../x', sound: 1 }));
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { pace: 'slow', theme: 'black' });
+  assert.deepEqual(JSON.parse((await request(feed, 'GET', '/settings')).text), { pace: 'slow', theme: 'black' });
   assert.deepEqual(cleanSettings(null), {});
 });
 
@@ -198,7 +198,7 @@ test('a full settings object, with every row at its longest value, is saved', as
   const feed = await start({ root: dir, port: 0, settingsFile: file });
   t.after(() => feed.close().then(() => fs.rmSync(dir, { recursive: true, force: true })));
   const full = {
-    layout: 'full', pace: 'normal', labels: 'short', numbers: 'off', sound: 'off',
+    layout: 'full', pace: 'normal', labels: 'short', numbers: 'off', sound: 'off', theme: 'aubergine',
     failures: 'fixed', legend: 'off', text: 'normal', motion: 'reduced', history: 'last3', agents: 'hidden',
     'nebula.span': 'auto', 'radar.span': 'auto', 'orchestra.span': 'auto', 'timeline.span': 'auto',
     'metro.board': 'compact', 'control.scope': 'session', 'control.sections': 'essentials',
@@ -216,7 +216,7 @@ test('a settings body over the size cap is refused and nothing is written', asyn
   const dir = tmp(), file = path.join(dir, 'settings.json');
   const feed = await start({ root: dir, port: 0, settingsFile: file });
   t.after(() => feed.close().then(() => fs.rmSync(dir, { recursive: true, force: true })));
-  const body = JSON.stringify({ legend: 'on', pad: 'x'.repeat(20000) });
+  const body = JSON.stringify({ theme: 'black', pad: 'x'.repeat(20000) });
   await request(feed, 'POST', '/settings', body).catch(() => {});
   assert.ok(!fs.existsSync(file), 'not written');
 });
@@ -256,36 +256,11 @@ test('only requests addressed to this computer, from its own pages, are answered
   assert.equal(await raw(feed, 'GET', '/events', { Host: 'evil.example' }), 403, 'a rebound name cannot read the feed');
   assert.equal(await raw(feed, 'GET', '/', { Host: 'evil.example' }), 403, 'nor the pages');
   assert.equal(await raw(feed, 'POST', '/hook', { Host: own, Origin: 'http://evil.example', 'Content-Type': 'text/plain' }, hook), 403, 'another site cannot post events');
-  assert.equal(await raw(feed, 'POST', '/settings', { Host: own, Origin: 'null' }, '{"legend":"on"}'), 403, 'nor change the settings');
+  assert.equal(await raw(feed, 'POST', '/settings', { Host: own, Origin: 'null' }, '{"theme":"black"}'), 403, 'nor change the settings');
   assert.ok(!fs.existsSync(settingsFile), 'the settings were not written');
 
   assert.equal(await raw(feed, 'GET', '/', { Host: `localhost:${feed.port}` }), 200, 'localhost is fine');
   assert.equal(await raw(feed, 'POST', '/hook', { Host: own }, hook), 204, 'a tool with no Origin can post');
-  assert.equal(await raw(feed, 'POST', '/settings', { Host: own, Origin: `http://${own}` }, '{"legend":"on"}'), 204, 'its own pages can save settings');
-  assert.equal(JSON.parse(fs.readFileSync(settingsFile, 'utf8')).legend, 'on');
-  const colors = JSON.stringify({ bg: '#000000', fg: '#ffffff', palette: Array(16).fill('#123456') });
-  assert.equal(await raw(feed, 'POST', '/terminal', { Host: own, Origin: 'http://evil.example' }, colors), 403, 'another site cannot set the colours');
-});
-
-test('the pages get the terminal\'s colours, and only well-formed ones', async (t) => {
-  const dir = tmp();
-  const given = { bg: '#FFFFFF', fg: '#000000', palette: ['#171421', '#c01c28', '#26a269', '#a2734c', '#12488b', '#a347ba', '#2aa1b3', '#d0cfcc',
-    '#5e5c64', '#f66151', '#33da7a', '#e9ad0c', '#2a7bde', '#c061cb', '#33c7de', '#ffffff'] };
-  const feed = await start({ root: dir, port: 0, settingsFile: path.join(dir, 's.json'), terminal: given });
-  t.after(() => feed.close().then(() => fs.rmSync(dir, { recursive: true, force: true })));
-  const read = async () => {
-    const r = await request(feed, 'GET', '/terminal.js');
-    assert.match(r.text, /^window\.CLAUDESS_TERMINAL = /);
-    return JSON.parse(r.text.replace(/^window\.CLAUDESS_TERMINAL = /, ''));
-  };
-  assert.deepEqual(await read(), { ...given, bg: '#ffffff' }, 'served as given, in lower case');
-  const dark = { bg: '#272727', fg: '#ffffff', palette: given.palette };
-  assert.equal((await request(feed, 'POST', '/terminal', JSON.stringify(dark))).status, 204);
-  assert.deepEqual(await read(), dark, 'the window can change them');
-  for (const bad of [{ bg: 'red', fg: '#fff', palette: given.palette }, { ...dark, palette: given.palette.slice(1) },
-    { ...dark, fg: '</script><script>alert(1)' }, 'not json']) {
-    assert.equal((await request(feed, 'POST', '/terminal', typeof bad === 'string' ? bad : JSON.stringify(bad))).status, 400);
-  }
-  assert.deepEqual(await read(), dark, 'nothing malformed was kept');
-  assert.equal(cleanTerminal(null), null);
+  assert.equal(await raw(feed, 'POST', '/settings', { Host: own, Origin: `http://${own}` }, '{"theme":"black"}'), 204, 'its own pages can save settings');
+  assert.equal(JSON.parse(fs.readFileSync(settingsFile, 'utf8')).theme, 'black');
 });

@@ -48,14 +48,3 @@ test('nothing is loaded from the internet', () => {
     assert.doesNotMatch(text, /\bfetch\(\s*["'`]https?:/i, `${file} fetches from an outside address`);
   }
 });
-
-test('every page draws with the terminal\'s colours', () => {
-  for (const page of pages) {
-    const html = fs.readFileSync(path.join(WEB, page), 'utf8');
-    assert.match(html, /<script src="terminal\.js"><\/script><script src="stage\.js"><\/script>/, `${page} loads the terminal's colours before the engine`);
-    const css = [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => m[1]).join('');
-    assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b|rgba?\(/i, `${page} has a colour of its own in its page style`);
-  }
-  assert.match(stage, /CanvasGradient\.prototype\.addColorStop = /, 'gradient colours are translated');
-  for (const key of ['fill', 'stroke', 'shadow', 'blend']) assert.match(stage, new RegExp(`swap\\('${key}'`), `${key} colours are translated`);
-});

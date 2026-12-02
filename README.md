@@ -118,15 +118,7 @@ and apply to every design. The first choice of each row is the default.
 | Sub-agents | full · list · hidden | Full is each design's own drawing of helpers; list swaps it for one compact roster (name, steps, failures, current step) in a free spot; hidden draws no helpers |
 | Motion | full · reduced | Reduced makes the designs move less: fewer particles, softer shimmer and pulses, slower flow, nothing that carries information is removed |
 | Sound | off · on | A soft tick per action and a chime when a turn ends |
-
-**Colours** are not a setting: claudess always draws in your terminal's own colours. The window
-reads your default GNOME Terminal profile, its background, text colour and 16-colour palette, or,
-when the profile follows the system style, the light or dark theme's colours. It uses them for the
-terminal and the visual, and follows them when you change either. Every colour a design draws is
-translated onto that palette: reading is the palette's blue, editing yellow, running green,
-searching and fetching cyan, sub-agents magenta, failures red, and the rest shades between the
-background and the text colour. `claudess-web` reads the same profile; where there is none (macOS,
-Windows) it uses GNOME's default colours, light or dark as the system is set.
+| Background | navy · terminal · black | The colour behind the picture |
 
 Some designs add their own rows under **This design** in the same panel.
 
