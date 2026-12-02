@@ -455,7 +455,7 @@ function frame() {
       const text = `Turn ${tip.tn.n}  ·  ${Stage.clock(s.ms)}  ·  ${kinds || 'no actions'}${s.failed ? `  ·  ${s.failed} failed` : ''}`
       const to = { size: 12, maxWidth: W - 2 * m - px(20) }
       const b = box(text, tip.x, sy - sealS - px(18), to)
-      ctx.globalAlpha = 0.95; ctx.fillStyle = '#141a2c'
+      ctx.globalAlpha = 0.95; ctx.fillStyle = '#2c0921'
       const bx = Math.max(m, b.x0 - px(9)), bw = Math.min(W - m - bx, b.w + px(18))
       ctx.fillRect(bx, b.y0 - px(4), bw, b.h + px(8))
       mark('tip', bx, b.y0 - px(4), bx + bw, b.y1 + px(4))

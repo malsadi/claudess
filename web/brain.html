@@ -279,7 +279,7 @@ Stage.run(({ now, t, dt }) => {
   for (const k of kinds) { const N = nodes[k]; taken.push({ x0: N.x - N.r * 1.6, y0: N.y - N.r * 1.6, x1: N.x + N.r * 1.6, y1: N.y + N.r * 1.6 }) }
   for (const f of fibres) if (f.loop) taken.push({ x0: f.reach[0], y0: f.reach[1], x1: f.reach[2], y1: f.reach[3] })
   for (const s of sats) taken.push({ x0: s.x - s.sr * 1.5, y0: s.y - s.sr * 1.5, x1: s.x + s.sr * 1.5, y1: s.y + s.sr * 1.5 })
-  ctx.shadowColor = 'rgba(5,7,16,0.95)'; ctx.shadowBlur = px(4)
+  ctx.shadowColor = 'rgba(16,3,12,0.95)'; ctx.shadowBlur = px(4)
   if (Stage.settings.labels !== 'off') {
     // fibres are thin lines: sample each and keep helper words off them
     const onFibre = q => fibres.some(f => { if (f.loop) return false; for (let i = 0; i <= 14; i++) { const [x, y] = f.path(i / 14); if (x > q.x0 - px(3) && x < q.x1 + px(3) && y > q.y0 - px(3) && y < q.y1 + px(3)) return true } return false })

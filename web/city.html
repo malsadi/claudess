@@ -166,7 +166,7 @@ Stage.run(({ now, t, dt }) => {
     const d = g.d, x0 = d.x - 0.25, y0 = d.y - 0.25, x1 = d.x + d.cols + 0.25, y1 = d.y + d.rows + 0.25
     ctx.beginPath(); ctx.moveTo(PX(x0, y0), PY(x0, y0)); ctx.lineTo(PX(x1, y0), PY(x1, y0)); ctx.lineTo(PX(x1, y1), PY(x1, y1)); ctx.lineTo(PX(x0, y1), PY(x0, y1)); ctx.closePath()
     const gr = ctx.createLinearGradient(0, PY(x0, y0), 0, PY(x1, y1))
-    gr.addColorStop(0, '#0f1530'); gr.addColorStop(1, '#1a2244')
+    gr.addColorStop(0, '#300a24'); gr.addColorStop(1, '#440e33')
     ctx.globalAlpha = 1; ctx.fillStyle = gr; ctx.fill()
     ctx.globalAlpha = 0.5; ctx.strokeStyle = '#4b5a92'; ctx.lineWidth = px(1); ctx.stroke()
     mark('plate ' + g.dir, PX(x0, y1), PY(x0, y0), PX(x1, y0), PY(x1, y1))
@@ -176,7 +176,7 @@ Stage.run(({ now, t, dt }) => {
   for (const g of groups) {
     const st = streetOf(g), y0 = st.gy - 0.2, y1 = st.gy + 0.2
     ctx.beginPath(); ctx.moveTo(PX(st.gx0, y0), PY(st.gx0, y0)); ctx.lineTo(PX(st.gx1, y0), PY(st.gx1, y0)); ctx.lineTo(PX(st.gx1, y1), PY(st.gx1, y1)); ctx.lineTo(PX(st.gx0, y1), PY(st.gx0, y1)); ctx.closePath()
-    ctx.globalAlpha = 1; ctx.fillStyle = '#0a0e1f'; ctx.fill()
+    ctx.globalAlpha = 1; ctx.fillStyle = '#1f0617'; ctx.fill()
     ctx.globalAlpha = 0.35; ctx.strokeStyle = '#4b5a92'; ctx.lineWidth = px(1); ctx.stroke()
     ctx.globalAlpha = 0.28; ctx.setLineDash([s * 0.2, s * 0.25]); ctx.beginPath(); ctx.moveTo(PX(st.gx0, st.gy), PY(st.gx0, st.gy)); ctx.lineTo(PX(st.gx1, st.gy), PY(st.gx1, st.gy)); ctx.stroke(); ctx.setLineDash([])
     mark('street', PX(st.gx0, y1), PY(st.gx0, y0), PX(st.gx1, y0), PY(st.gx1, y1))
@@ -215,8 +215,8 @@ Stage.run(({ now, t, dt }) => {
       const gr = ctx.createLinearGradient(0, by1, 0, by0); gr.addColorStop(0, c0); gr.addColorStop(1, c1)
       ctx.globalAlpha = 1; ctx.fillStyle = gr; ctx.fill()
     }
-    face([[PX(x0, y1), PY(x0, y1)], [PX(x1, y1), PY(x1, y1)], [PX(x1, y1), PY(x1, y1, h)], [PX(x0, y1), PY(x0, y1, h)]], '#1b2243', '#0c1126')
-    face([[PX(x1, y1), PY(x1, y1)], [PX(x1, y0), PY(x1, y0)], [PX(x1, y0), PY(x1, y0, h)], [PX(x1, y1), PY(x1, y1, h)]], '#2a3360', '#141a38')
+    face([[PX(x0, y1), PY(x0, y1)], [PX(x1, y1), PY(x1, y1)], [PX(x1, y1), PY(x1, y1, h)], [PX(x0, y1), PY(x0, y1, h)]], '#430e32', '#26081c')
+    face([[PX(x1, y1), PY(x1, y1)], [PX(x1, y0), PY(x1, y0)], [PX(x1, y0), PY(x1, y0, h)], [PX(x1, y1), PY(x1, y1, h)]], '#601448', '#380c2a')
     ctx.beginPath(); ctx.moveTo(PX(x0, y0), PY(x0, y0, h)); ctx.lineTo(PX(x1, y0), PY(x1, y0, h)); ctx.lineTo(PX(x1, y1), PY(x1, y1, h)); ctx.lineTo(PX(x0, y1), PY(x0, y1, h)); ctx.closePath()
     ctx.globalAlpha = 1; ctx.fillStyle = '#38437a'; ctx.fill()
     ctx.globalAlpha = 0.5; ctx.strokeStyle = e.on ? color : dom; ctx.lineWidth = px(1); ctx.stroke()
@@ -235,7 +235,7 @@ Stage.run(({ now, t, dt }) => {
       const p = [P(u0, z0), P(u1, z0), P(u1, z1), P(u0, z1)]
       const la = clamp(b.lit - k, 0, 1)
       ctx.beginPath(); p.forEach((q, i) => i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])); ctx.closePath()
-      if (la <= 0 || k >= seq.length) { ctx.globalAlpha = 0.9; ctx.fillStyle = isR ? '#161d3d' : '#10162f'; ctx.fill(); continue }
+      if (la <= 0 || k >= seq.length) { ctx.globalAlpha = 0.9; ctx.fillStyle = isR ? '#3d0d2e' : '#2f0a23'; ctx.fill(); continue }
       const edit = seq[k] === 1
       const flick = e.on ? 0.55 + 0.45 * (1 - 0.7 * (Stage.calm ? 1 : 0)) * Math.pow(Math.sin(t * (6 + (k % 3)) + k * 2.3), 2) : 0.9 + wave
       ctx.globalAlpha = clamp(la * flick * (isR ? 1 : 0.85), 0, 1); ctx.fillStyle = edit ? '#ffc070' : '#78b2ff'; ctx.fill()
@@ -397,7 +397,7 @@ Stage.run(({ now, t, dt }) => {
   }
 
   // ---- words: folder names first, then buildings; nothing overlaps ----------------------------------------
-  ctx.shadowColor = 'rgba(5,7,16,0.95)'; ctx.shadowBlur = px(5)
+  ctx.shadowColor = 'rgba(16,3,12,0.95)'; ctx.shadowBlur = px(5)
   if (Stage.settings.labels !== 'off') {
     if (mode !== 'tiny') for (const g of groups) {
       const d = g.d, o = { size: mode === 'full' ? 12 : 11, weight: 600, maxWidth: Math.max(px(60), (d.cols + 0.5) * s * 2.2) }
@@ -434,7 +434,7 @@ Stage.run(({ now, t, dt }) => {
     ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0
     ctx.lineWidth = px(1)
     for (const l of leaders) { ctx.globalAlpha = l[4] ? 0.7 : 0.35; ctx.strokeStyle = l[4] ? '#ffffff' : '#9fb4e6'; ctx.beginPath(); ctx.moveTo(l[0], l[1]); ctx.lineTo(l[2], l[3]); ctx.stroke() }
-    ctx.shadowColor = 'rgba(5,7,16,0.95)'; ctx.shadowBlur = px(5)
+    ctx.shadowColor = 'rgba(16,3,12,0.95)'; ctx.shadowBlur = px(5)
     for (const e of order) if (e.label) draw(e.label.bb, e.on ? '#ffffff' : '#a9bdf0', e.on ? 1 : 0.9, e.label.o)
     if (mode !== 'tiny') for (const hp of helpers) {     // helpers: name and count, and in the full panel what each is doing now
       if (hp.out < 0.5) continue

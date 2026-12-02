@@ -8,7 +8,9 @@ and versions follow [Semantic Versioning](https://semver.org).
 ### Changed
 
 - The visual always sits on the terminal's dark purple (`#300a24`), the same colour as the
-  terminal beside it. So do the top bar, the Settings panel, the label plates and the gallery.
+  terminal beside it. So do the top bar, the Settings panel, the label plates, the gallery, the
+  icon and every dark panel inside the designs (Metro Map's board, Code City's sky and streets):
+  no navy is left.
 
 ### Removed
 

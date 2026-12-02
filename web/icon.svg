@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
 <title>claudess</title>
 <defs>
-<radialGradient id="bg" cx="50%" cy="46%" r="75%"><stop offset="0" stop-color="#1a2040"/><stop offset="1" stop-color="#070912"/></radialGradient>
+<radialGradient id="bg" cx="50%" cy="46%" r="75%"><stop offset="0" stop-color="#400d30"/><stop offset="1" stop-color="#12040e"/></radialGradient>
 <radialGradient id="glow" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#ffffff" stop-opacity=".95"/><stop offset=".25" stop-color="#b9c6ff" stop-opacity=".7"/><stop offset=".6" stop-color="#6f86ff" stop-opacity=".22"/><stop offset="1" stop-color="#6f86ff" stop-opacity="0"/></radialGradient>
 <radialGradient id="bud" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#ffffff"/><stop offset=".4" stop-color="#d7bcff"/><stop offset="1" stop-color="#b98cff" stop-opacity="0"/></radialGradient>
 </defs>

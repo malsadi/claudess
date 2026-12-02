@@ -223,11 +223,11 @@ Stage.run(({ now, t, dt }) => {
       const text = h ? (!fin && !compact && Stage.settings.labels === 'full' ? `${h.line}  ·  ${h.now.toLowerCase()}` : Stage.agentTag(h.g, { ...o, maxWidth: cap })) : `${WORD[a.kind]}  ${a.label}`
       const w = box(text, 0, cy, { ...o, maxWidth: cap }).w
       let b = null, ink = '#e8ecf5'
-      if (bw >= w + px(14)) { b = box(text, x0 + px(8) + w / 2, cy, { ...o, maxWidth: cap }); ink = '#080b16' }
+      if (bw >= w + px(14)) { b = box(text, x0 + px(8) + w / 2, cy, { ...o, maxWidth: cap }); ink = '#160510' }
       else if (x1 + px(8) + w <= X1) b = box(text, x1 + px(8) + w / 2, cy, { ...o, maxWidth: cap })
       else if (x0 - px(8) - w >= X0) b = box(text, x0 - px(8) - w / 2, cy, { ...o, maxWidth: cap })
-      else if (bw > px(60)) { b = box(text, x0 + bw / 2, cy, { ...o, maxWidth: bw - px(12) }); ink = '#080b16' }
-      if (b && !taken.some(k => overlaps(k, b, 0))) { taken.push(b); draw(b, on && ink !== '#080b16' ? '#ffffff' : ink, 1, { ...o, plate: !!h && ink !== '#080b16' }) }
+      else if (bw > px(60)) { b = box(text, x0 + bw / 2, cy, { ...o, maxWidth: bw - px(12) }); ink = '#160510' }
+      if (b && !taken.some(k => overlaps(k, b, 0))) { taken.push(b); draw(b, on && ink !== '#160510' ? '#ffffff' : ink, 1, { ...o, plate: !!h && ink !== '#160510' }) }
     })
 
     // the now line (open turn) or the end of the turn

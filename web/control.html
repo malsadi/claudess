@@ -308,7 +308,7 @@ Stage.run(({ now, t, dt }) => {
         ctx.globalAlpha = c ? 0.85 : 0.25; ctx.fillStyle = i === 7 ? KINDS.edit.color : PALE
         ctx.fillRect(x + i * bw + bw * 0.16, by - hh, bw * 0.68, hh)
         if (showNum && c && bw > u * 14) {
-          if (hh >= bh - u * 11) put(c, x + i * bw + bw / 2, by - hh + u * 8, 'c', 10.5, 700, '#0a0e1a', 1, bw)   // tallest bar: count inside
+          if (hh >= bh - u * 11) put(c, x + i * bw + bw / 2, by - hh + u * 8, 'c', 10.5, 700, '#1a0514', 1, bw)   // tallest bar: count inside
           else put(c, x + i * bw + bw / 2, by - hh - u * 7, 'c', 10.5, 500, PALE, 0.9, bw)
         }
       })
