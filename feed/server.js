@@ -35,7 +35,7 @@ function projectDir(cwd, root = DEFAULT_ROOT) {
 // the first value of each is the default; design rows are named "<design>.<key>" so designs cannot clash
 const SPAN = ['auto', '1m', '5m'];
 const ALLOWED = { layout: ['side', 'top', 'full'], pace: ['fast', 'normal', 'slow', 'live'], labels: ['full', 'short', 'off'],
-  numbers: ['on', 'off'], sound: ['off', 'on'], theme: ['navy', 'aubergine', 'black'],
+  numbers: ['on', 'off'], sound: ['off', 'on'],
   failures: ['fade', 'fixed', 'turn'], legend: ['off', 'on'], text: ['normal', 'large'], motion: ['full', 'reduced'],
   history: ['session', 'last3', 'turn'], agents: ['full', 'list', 'hidden'],
   'nebula.span': SPAN, 'radar.span': SPAN, 'orchestra.span': SPAN, 'timeline.span': SPAN,

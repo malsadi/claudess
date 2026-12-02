@@ -400,9 +400,7 @@ const Stage = (() => {
   option('agents', 'Sub-agents', { full: 'Full', list: 'List', hidden: 'Hidden' })   // list: a compact roster instead of each design's own drawing
   option('motion', 'Motion', { full: 'Full', reduced: 'Reduced' })      // reduced: designs move less (Stage.calm)
   option('sound', 'Sound', { off: 'Off', on: 'On' })
-  option('theme', 'Background', { navy: 'Navy', aubergine: 'Terminal', black: 'Black' })
-  const BACKGROUNDS = { navy: '#070912', aubergine: '#300a24', black: '#000000' }
-  const background = () => BACKGROUNDS[settings.theme] || BACKGROUNDS.navy
+  const background = () => '#300a24'     // always the terminal's colour, the same as the terminal beside it
   let saved = {}                         // the settings file as last read or written: keeps rows this page does not know
   function applySettings(o) {
     if (o && o !== settings) saved = { ...o }
@@ -475,16 +473,16 @@ const Stage = (() => {
     const css = document.createElement('style')
     css.textContent = `
       .st-bar{position:fixed;top:8px;left:10px;display:flex;gap:6px;z-index:5;font:12.5px ui-sans-serif,system-ui,"Ubuntu",sans-serif}
-      .st-bar a,.st-bar button{padding:4px 11px;border-radius:999px;border:1px solid rgba(255,255,255,.14);background:rgba(18,22,34,.8);color:#c9d2ee;text-decoration:none;white-space:nowrap;font:inherit;cursor:pointer}
+      .st-bar a,.st-bar button{padding:4px 11px;border-radius:999px;border:1px solid rgba(255,255,255,.14);background:rgba(36,8,27,.85);color:#c9d2ee;text-decoration:none;white-space:nowrap;font:inherit;cursor:pointer}
       .st-bar a:hover,.st-bar button:hover{border-color:rgba(255,255,255,.45);color:#fff}
       .st-panel{position:fixed;top:42px;left:10px;z-index:6;box-sizing:border-box;width:min(330px,calc(100vw - 20px));max-height:calc(100vh - 52px);overflow:auto;overscroll-behavior:contain;
-        padding:12px 14px;border-radius:12px;border:1px solid rgba(255,255,255,.16);background:rgba(14,18,30,.96);color:#e8ecf5;font:12.5px ui-sans-serif,system-ui,"Ubuntu",sans-serif;display:none}
+        padding:12px 14px;border-radius:12px;border:1px solid rgba(255,255,255,.16);background:rgba(36,8,27,.96);color:#e8ecf5;font:12.5px ui-sans-serif,system-ui,"Ubuntu",sans-serif;display:none}
       .st-panel.open{display:block}
       .st-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:5px 0}
       .st-row>span{color:#9aa8cc}
       .st-seg{display:flex;border:1px solid rgba(255,255,255,.16);border-radius:8px;overflow:hidden}
       .st-seg button{padding:4px 9px;border:0;background:transparent;color:#c9d2ee;font:inherit;cursor:pointer}
-      .st-seg button.on{background:#e8ecf5;color:#070912}
+      .st-seg button.on{background:#e8ecf5;color:#300a24}
       .st-head{margin-top:8px;padding-top:9px;border-top:1px solid rgba(255,255,255,.14);color:#e8ecf5;font-weight:600}
       .st-note{color:#7f8fb8;font-size:11.5px;margin-top:6px}
       @media (max-width:299px),(max-height:329px){.st-bar,.st-panel{display:none!important}}`
@@ -648,7 +646,7 @@ const Stage = (() => {
     ctx.beginPath()
     ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r)
     ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath()
-    ctx.fillStyle = 'rgba(6,8,16,0.74)'; ctx.fill()
+    ctx.fillStyle = 'rgba(30,6,22,0.74)'; ctx.fill()
     ctx.lineWidth = px(1); ctx.strokeStyle = 'rgba(255,255,255,0.09)'; ctx.stroke()
     ctx.restore()
   }
@@ -756,7 +754,7 @@ const Stage = (() => {
     ctx.globalAlpha = 1; ctx.beginPath()
     ctx.moveTo(b.x0 + rr, b.y0); ctx.arcTo(b.x1, b.y0, b.x1, b.y1, rr); ctx.arcTo(b.x1, b.y1, b.x0, b.y1, rr)
     ctx.arcTo(b.x0, b.y1, b.x0, b.y0, rr); ctx.arcTo(b.x0, b.y0, b.x1, b.y0, rr); ctx.closePath()
-    ctx.fillStyle = 'rgba(6,8,16,0.82)'; ctx.fill()
+    ctx.fillStyle = 'rgba(30,6,22,0.82)'; ctx.fill()
     ctx.lineWidth = px(1); ctx.strokeStyle = 'rgba(255,255,255,0.12)'; ctx.stroke()
     mark('legend', b.x0, b.y0, b.x1, b.y1)
     ctx.textAlign = 'left'; ctx.textBaseline = 'middle'

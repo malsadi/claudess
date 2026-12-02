@@ -3,6 +3,17 @@
 Notable changes to claudess. The format follows [Keep a Changelog](https://keepachangelog.com),
 and versions follow [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Changed
+
+- The visual always sits on the terminal's dark purple (`#300a24`), the same colour as the
+  terminal beside it. So do the top bar, the Settings panel, the label plates and the gallery.
+
+### Removed
+
+- The Background setting (navy, terminal, black): the background is always the terminal's.
+
 ## [0.1.2] - 2026-12-02
 
 ### Added

@@ -118,7 +118,9 @@ and apply to every design. The first choice of each row is the default.
 | Sub-agents | full · list · hidden | Full is each design's own drawing of helpers; list swaps it for one compact roster (name, steps, failures, current step) in a free spot; hidden draws no helpers |
 | Motion | full · reduced | Reduced makes the designs move less: fewer particles, softer shimmer and pulses, slower flow, nothing that carries information is removed |
 | Sound | off · on | A soft tick per action and a chime when a turn ends |
-| Background | navy · terminal · black | The colour behind the picture |
+
+The picture always sits on the terminal's own dark purple (`#300a24`), the same colour as the
+terminal beside it.
 
 Some designs add their own rows under **This design** in the same panel.
 

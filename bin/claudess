@@ -153,7 +153,7 @@ class Window(Gtk.Window):
         self.view = None
         if url:
             self.view = WebKit2.WebView()
-            self.view.set_background_color(rgba("#070912"))
+            self.view.set_background_color(rgba(BACKGROUND))
             # sound is a setting the person turns on; it must not wait for a click each start
             self.view.get_settings().set_media_playback_requires_user_gesture(False)
             self.base = url

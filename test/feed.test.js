@@ -144,9 +144,9 @@ test('settings keep only known names and values', async (t) => {
   t.after(() => feed.close().then(() => fs.rmSync(dir, { recursive: true, force: true })));
 
   assert.deepEqual(JSON.parse((await request(feed, 'GET', '/settings')).text), {}, 'no file yet');
-  await request(feed, 'POST', '/settings', JSON.stringify({ pace: 'slow', theme: 'black', layout: 'sideways', evil: '../../x', sound: 1 }));
-  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { pace: 'slow', theme: 'black' });
-  assert.deepEqual(JSON.parse((await request(feed, 'GET', '/settings')).text), { pace: 'slow', theme: 'black' });
+  await request(feed, 'POST', '/settings', JSON.stringify({ pace: 'slow', legend: 'on', theme: 'black', layout: 'sideways', evil: '../../x', sound: 1 }));
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { pace: 'slow', legend: 'on' }, 'the old Background setting is dropped too');
+  assert.deepEqual(JSON.parse((await request(feed, 'GET', '/settings')).text), { pace: 'slow', legend: 'on' });
   assert.deepEqual(cleanSettings(null), {});
 });
 
@@ -198,7 +198,7 @@ test('a full settings object, with every row at its longest value, is saved', as
   const feed = await start({ root: dir, port: 0, settingsFile: file });
   t.after(() => feed.close().then(() => fs.rmSync(dir, { recursive: true, force: true })));
   const full = {
-    layout: 'full', pace: 'normal', labels: 'short', numbers: 'off', sound: 'off', theme: 'aubergine',
+    layout: 'full', pace: 'normal', labels: 'short', numbers: 'off', sound: 'off',
     failures: 'fixed', legend: 'off', text: 'normal', motion: 'reduced', history: 'last3', agents: 'hidden',
     'nebula.span': 'auto', 'radar.span': 'auto', 'orchestra.span': 'auto', 'timeline.span': 'auto',
     'metro.board': 'compact', 'control.scope': 'session', 'control.sections': 'essentials',
@@ -216,7 +216,7 @@ test('a settings body over the size cap is refused and nothing is written', asyn
   const dir = tmp(), file = path.join(dir, 'settings.json');
   const feed = await start({ root: dir, port: 0, settingsFile: file });
   t.after(() => feed.close().then(() => fs.rmSync(dir, { recursive: true, force: true })));
-  const body = JSON.stringify({ theme: 'black', pad: 'x'.repeat(20000) });
+  const body = JSON.stringify({ legend: 'on', pad: 'x'.repeat(20000) });
   await request(feed, 'POST', '/settings', body).catch(() => {});
   assert.ok(!fs.existsSync(file), 'not written');
 });
@@ -256,11 +256,11 @@ test('only requests addressed to this computer, from its own pages, are answered
   assert.equal(await raw(feed, 'GET', '/events', { Host: 'evil.example' }), 403, 'a rebound name cannot read the feed');
   assert.equal(await raw(feed, 'GET', '/', { Host: 'evil.example' }), 403, 'nor the pages');
   assert.equal(await raw(feed, 'POST', '/hook', { Host: own, Origin: 'http://evil.example', 'Content-Type': 'text/plain' }, hook), 403, 'another site cannot post events');
-  assert.equal(await raw(feed, 'POST', '/settings', { Host: own, Origin: 'null' }, '{"theme":"black"}'), 403, 'nor change the settings');
+  assert.equal(await raw(feed, 'POST', '/settings', { Host: own, Origin: 'null' }, '{"legend":"on"}'), 403, 'nor change the settings');
   assert.ok(!fs.existsSync(settingsFile), 'the settings were not written');
 
   assert.equal(await raw(feed, 'GET', '/', { Host: `localhost:${feed.port}` }), 200, 'localhost is fine');
   assert.equal(await raw(feed, 'POST', '/hook', { Host: own }, hook), 204, 'a tool with no Origin can post');
-  assert.equal(await raw(feed, 'POST', '/settings', { Host: own, Origin: `http://${own}` }, '{"theme":"black"}'), 204, 'its own pages can save settings');
-  assert.equal(JSON.parse(fs.readFileSync(settingsFile, 'utf8')).theme, 'black');
+  assert.equal(await raw(feed, 'POST', '/settings', { Host: own, Origin: `http://${own}` }, '{"legend":"on"}'), 204, 'its own pages can save settings');
+  assert.equal(JSON.parse(fs.readFileSync(settingsFile, 'utf8')).legend, 'on');
 });
